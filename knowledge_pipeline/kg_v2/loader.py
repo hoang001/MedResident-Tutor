@@ -5,7 +5,6 @@ import json
 from jsonschema import Draft202012Validator
 
 from .contracts import MEDICAL, RELATIONS, schemas
-from .validation import cycle_if_added
 
 NESTED = {"content", "sources", "answer_sources"}
 
@@ -47,6 +46,8 @@ def decode_relationship(row):
 
 
 def dry_run_loader(graph):
+    from .validation import cycle_if_added
+
     Draft202012Validator(schemas()[1]).validate(graph)
     ids = {n["id"]: n for n in graph["nodes"]}
     if len(ids) != len(graph["nodes"]):

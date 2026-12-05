@@ -5,7 +5,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Explicit environment (including a command-line API key) wins over the optional file.
 declare -A explicit_env=()
-config_names=(MODEL_SERVICE_API_KEY MEDICAL_API_KEY MODEL_SERVICE_PYTHON MODEL_SERVICE_LOG_FILE MODEL_SERVICE_STOP_TIMEOUT_SECONDS)
+config_names=(PRACTICE_FEEDBACK_MODE MODEL_SERVICE_API_KEY MEDICAL_API_KEY MODEL_SERVICE_PYTHON MODEL_SERVICE_LOG_FILE MODEL_SERVICE_STOP_TIMEOUT_SECONDS)
 for stage in MEDICAL TEACHING; do
   for field in BASE_MODEL_PATH ADAPTER_PATH ADAPTER_SHA256 BASE_CONFIG_SHA256 ADAPTER_CONFIG_SHA256 MAX_BODY_BYTES MAX_INPUT_TOKENS MAX_CONTEXT_TOKENS; do
     config_names+=("${stage}_${field}")

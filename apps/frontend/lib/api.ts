@@ -12,11 +12,11 @@ export function clearToken(): void {
   window.dispatchEvent(new Event("auth-changed"));
 }
 export function safeReturnPath(value: string | null): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\x00-\x20]|%5c|%0[ad]/i.test(value)) return "/dashboard";
+  if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\x00-\x20]|%5c|%0[ad]/i.test(value)) return "/courses";
   const url = new URL(value, "http://internal.invalid");
   let path: string;
-  try {path = decodeURIComponent(url.pathname).replace(/\/$/, "") || "/";} catch {return "/dashboard";}
-  if (url.origin !== "http://internal.invalid" || !["/", "/learn", "/dashboard", "/exams", "/progress", "/curriculum", "/knowledge", "/sources", "/admin/documents", "/admin/questions", "/history", "/account"].includes(path)) return "/dashboard";
+  try {path = decodeURIComponent(url.pathname).replace(/\/$/, "") || "/";} catch {return "/courses";}
+  if (url.origin !== "http://internal.invalid" || !["/", "/courses", "/learn", "/dashboard", "/exams", "/progress", "/curriculum", "/knowledge", "/sources", "/admin/documents", "/admin/questions", "/admin/kg", "/admin/kg/import", "/history", "/account"].includes(path)) return "/courses";
   return path + url.search + url.hash;
 }
 let redirecting = false;

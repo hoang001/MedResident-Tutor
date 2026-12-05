@@ -51,3 +51,11 @@ class AvailabilityEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=1)
     is_available: bool
+
+
+class SelfStudyEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    content: str = Field(min_length=1, max_length=4000)
+    reference_answer: str = Field(min_length=1, max_length=12000)
+    point_texts: list[str] = Field(min_length=1, max_length=100)

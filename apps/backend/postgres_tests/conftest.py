@@ -146,18 +146,22 @@ async def imported_schema(pg_engine, monkeypatch):
 
         await connection.run_sync(upgrade_0006)
 
-        def upgrade_0007(conn):
+        def upgrade_practice_and_catalog(conn):
             from alembic.migration import MigrationContext
             from alembic.operations import Operations
 
-            path = REPO / "apps/backend/alembic/versions/20261110_0007_structured_practice.py"
-            spec = importlib.util.spec_from_file_location("_structured_revision", path)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            with Operations.context(MigrationContext.configure(conn)):
-                module.upgrade()
+            for filename in (
+                "20261110_0007_structured_practice.py",
+                "20261120_0008_practice_courses.py",
+            ):
+                path = REPO / "apps/backend/alembic/versions" / filename
+                spec = importlib.util.spec_from_file_location(path.stem, path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                with Operations.context(MigrationContext.configure(conn)):
+                    module.upgrade()
 
-        await connection.run_sync(upgrade_0007)
+        await connection.run_sync(upgrade_practice_and_catalog)
 
     def partial_schema_check(connection, *, require_head=False):
         assert connection.dialect.name == "postgresql"

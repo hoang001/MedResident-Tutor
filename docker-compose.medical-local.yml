@@ -1,0 +1,23 @@
+services:
+  medical-local:
+    image: medresident-tutor-backend:latest
+    profiles: [medical-local]
+    entrypoint: [/opt/local-models-venv/bin/python, -m, local_model_testing.serve_medical]
+    working_dir: /workspace
+    gpus:
+      - driver: nvidia
+        device_ids: ["0"]
+    environment:
+      MEDICAL_LOCAL_API_KEY: ${MEDICAL_LOCAL_API_KEY:-}
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      PYTHONPATH: /workspace:/workspace/model-training:/workspace/services/medical
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - .:/workspace:ro
+      - medical_runtime:/opt/local-models-venv:ro
+
+volumes:
+  medical_runtime:
+    external: true
+    name: medresident-local-model-venv

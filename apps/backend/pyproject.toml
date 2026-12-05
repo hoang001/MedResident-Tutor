@@ -4,6 +4,8 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
   "neo4j>=6.4,<7",
+  "pypdf>=5,<7",
+  "jsonschema>=4.23,<5",
   "google-auth[requests]>=2.40,<3",
   "httpx>=0.28,<0.29",
   "fastapi>=0.116,<0.117",

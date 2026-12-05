@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -10,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.ai.retrieval.evidence import prelinked_trace, unavailable_bundle, verify_payload_evidence
 from app.integration.reader import medical_payload, question_rubric
+from app.modules.courses.mapping import course_candidates, decision_codes, decisions
 from app.modules.documents.models import Document
 from app.modules.documents.source_units import SourceUnit
 from app.modules.practice.assets import authored_metadata, learner_view, solution_view
@@ -20,8 +22,22 @@ from app.modules.practice.contracts import (
     validate_teaching,
 )
 from app.modules.practice.models import PracticeAttempt
+from app.modules.practice.reference import compose_reference
 from app.modules.practice.structured import definition, grade
 from app.modules.questions.models import Question
+
+logger = logging.getLogger(__name__)
+
+
+def feedback_mode(row):
+    # Attempts written before mode was persisted used the two-model flow.
+    return row.snapshot.get("feedback_mode", "teaching_model")
+
+
+def can_retry(row, current_feedback_mode):
+    if row.status == "completed" or row.execution_mode == "structured":
+        return False
+    return feedback_mode(row) == "reference" or current_feedback_mode == "teaching_model"
 
 
 def digest(value):
@@ -44,7 +60,7 @@ async def owned(session, user_id, attempt_id, lock=False):
     return row
 
 
-def view(row):
+def view(row, current_feedback_mode="reference"):
     structured = getattr(row, "structured_result", None)
     evaluated = row.medical_evaluation is not None or structured is not None
     result = {
@@ -63,14 +79,43 @@ def view(row):
         "stage_error": row.stage_error,
         "created_at": row.created_at.isoformat(),
     }
+    if row.snapshot.get("faculty_confirmation"):
+        result["faculty_confirmation"] = row.snapshot["faculty_confirmation"]
     if structured is not None:
         result["structured_result"] = structured
         result["question_version"] = row.snapshot["question_version"]
     if "retrieval" in row.snapshot:
         result["retrieval"] = row.snapshot["retrieval"]
+    if codes := row.snapshot.get("course_codes") or course_candidates(
+        {}, {"dataset_fields": row.snapshot["payload"]["rubric"]}
+    ):
+        result["course_codes"] = codes
     if evaluated and "approved_package" in row.snapshot:
         result["reference_answer"] = row.snapshot["approved_package"]["reference_answer"]
         result["question_version"] = row.snapshot["question_version"]
+    if structured is None:
+        result["feedback_mode"] = feedback_mode(row)
+        result["can_retry"] = can_retry(row, current_feedback_mode)
+        if row.teaching_feedback is not None:
+            teaching_meta = (row.provider_metadata or {}).get("teaching", {})
+            if row.execution_mode == "mock":
+                result["feedback_source"] = "teaching_mock"
+            elif teaching_meta.get("execution_mode") == "replay":
+                result["feedback_source"] = "teaching_replay"
+            else:
+                result["feedback_source"] = "teaching_model"
+        if row.medical_evaluation is not None and feedback_mode(row) == "reference":
+            try:
+                result["reference_feedback"] = compose_reference(
+                    row.snapshot, row.medical_evaluation
+                )
+                result["feedback_source"] = result["reference_feedback"]["source"]
+            except (KeyError, TypeError, ValueError):
+                logger.exception("Reference presentation failed for attempt %s", row.id)
+                result["stage_error"] = {"stage": "reference", "code": "REFERENCE_UNAVAILABLE"}
+                if (answer := row.snapshot.get("reference_answer")) is not None:
+                    result["reference_answer"] = answer
+            result["question_version"] = row.snapshot.get("question_version")
     authored = row.snapshot.get("clinical_exercise")
     if authored:
         result["clinical_exercise"] = learner_view(authored, "/practice/attempts/" + str(row.id))
@@ -148,7 +193,12 @@ async def submit(
                 raise HTTPException(422, "Send revision_id and structured_answers; no essay field")
             structured_result = grade(exercise, structured_answers)
             # Reuse source/rubric assembly only. This is never sent to a provider.
-            payload = await medical_payload(session, question_external_id, "Snapshot assembly")
+            if exercise.grading_engine and approved:
+                from app.modules.questions.authoring import approved_payload
+                payload,package=approved_payload(question,"Snapshot assembly")
+                dynamic_provenance=package["provenance"]
+            else:
+                payload = await medical_payload(session, question_external_id, "Snapshot assembly")
             payload.pop("student_answer")
             mode = "structured"
         else:
@@ -245,7 +295,25 @@ async def submit(
             )
         snapshot = {"payload": payload, "provenance": provenance}
         snapshot["retrieval"] = retrieval_trace
-        if mode == "http":
+        confirmed=(question.import_metadata or {}).get("faculty_confirmation") or {}
+        if confirmed.get("content_sha256")==digest(dict(
+            question=payload["question"],reference_answer=approved["reference_answer"] if approved else question.reference_answer
+        )):
+            snapshot["faculty_confirmation"] = confirmed
+        editorial = (await decisions(session)).get(question.external_id)
+        snapshot["course_codes"] = decision_codes(editorial) if editorial else course_candidates(
+            question.import_metadata or {}, {"dataset_fields": payload["rubric"]}
+        )
+        if not exercise:
+            snapshot.update(
+                feedback_mode=settings.practice_feedback_mode,
+                question_version=question.bank_version,
+            )
+            if not approved:
+                snapshot.update(
+                    reference_answer=question.reference_answer, explanation=question.explanation
+                )
+        if mode == "http" and settings.practice_feedback_mode == "teaching_model":
             # Freeze only this learner's completed real-provider history. Retries use
             # the same context; mock/structured scores never become model context.
             snapshot["learner_context"] = await learner_context(session, user_id)
@@ -365,7 +433,16 @@ def teaching_payload(payload, medical, context=None):
     }
 
 
-async def process(factory, user_id, attempt_id, provider, timeout, retry=False):
+async def process(
+    factory,
+    user_id,
+    attempt_id,
+    provider,
+    timeout,
+    retry=False,
+    *,
+    current_feedback_mode="reference",
+):
     for _ in range(2):
         token = uuid.uuid4()
         async with factory() as session, session.begin():
@@ -374,7 +451,7 @@ async def process(factory, user_id, attempt_id, provider, timeout, retry=False):
                 return
             if row.execution_mode != provider.mode:
                 raise HTTPException(409, "Provider mode differs from original attempt")
-            if row.status == "completed":
+            if not can_retry(row, current_feedback_mode):
                 return
             if (
                 row.status.endswith("_running")
@@ -458,7 +535,9 @@ async def process(factory, user_id, attempt_id, provider, timeout, retry=False):
             row.provider_metadata = {**row.provider_metadata, stage: metadata}
             if stage == "medical":
                 row.medical_evaluation = output
-                row.status = "pending"
+                row.status = "completed" if feedback_mode(row) == "reference" else "pending"
+                if row.status == "completed":
+                    return
             else:
                 row.teaching_feedback = output
                 row.status = "completed"

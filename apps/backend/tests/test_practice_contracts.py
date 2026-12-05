@@ -11,7 +11,45 @@ from app.modules.practice.contracts import (
     validate_output,
     validate_teaching,
 )
+from app.modules.practice.reference import compose_reference
 from app.modules.practice.service import teaching_payload
+
+
+async def test_reference_projection_preserves_conflicting_medical_points():
+    from copy import deepcopy
+
+    evaluation, _ = await providers.MockProvider().evaluate("medical", PAYLOAD)
+    evaluation["incorrect_points"] = ["Fixture overlap", "Fixture overlap"]
+    evaluation["missing_points"] = ["Fixture overlap"]
+    original = deepcopy(evaluation)
+    result = compose_reference(
+        {"payload": PAYLOAD, "approved_package": {"reference_answer": "Saved answer"}},
+        evaluation,
+    )
+    assert evaluation == original
+    assert result["total_score"] == evaluation["total_score"] == 0
+    assert all(item["attainment"] == "not_met" for item in result["criteria"])
+    assert not {"incorrect_points", "missing_points"} & result.keys()
+    assert result["reference_answer"] == "Saved answer"
+
+
+def test_default_http_provider_requires_only_medical_configuration():
+    settings = Settings(
+        _env_file=None,
+        model_calls_enabled=True,
+        practice_provider="http",
+        medical_service_url="https://medical.invalid",
+        medical_service_api_key="fixture-key",
+        teaching_service_url="",
+        teaching_service_api_key="",
+    )
+    assert settings.practice_feedback_mode == "reference"
+    assert providers.get_provider(settings).stages == {"medical"}
+    with pytest.raises(ServiceError, match="HTTP_PROVIDER_NOT_CONFIGURED"):
+        providers.get_provider(
+            settings.model_copy(update={"practice_feedback_mode": "teaching_model"})
+        )
+
 
 PAYLOAD = {
     "question": "Question",

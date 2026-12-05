@@ -57,6 +57,7 @@ async def test_new_database_baseline_then_head(pg_engine):
         from app.integration.schema import assert_current_schema
 
         await c.run_sync(lambda conn: assert_current_schema(conn, require_head=True))
+        assert await c.scalar(text("SELECT count(*) FROM practice_courses")) == 27
 
 
 async def test_upgrade_preserves_legacy_data(pg_engine):

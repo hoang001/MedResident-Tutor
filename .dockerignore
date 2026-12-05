@@ -9,6 +9,11 @@
 !services/medical/
 !services/medical/medical_service/
 !services/medical/medical_service/**
+!knowledge_pipeline/
+!knowledge_pipeline/kg_v2/
+!knowledge_pipeline/kg_v2/*.py
+!document_toolkit/
+!document_toolkit/*.py
 **/__pycache__/
 **/.pytest_cache/
 **/.ruff_cache/

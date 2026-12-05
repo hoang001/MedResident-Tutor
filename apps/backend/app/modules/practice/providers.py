@@ -1,5 +1,6 @@
-"""Replaceable async providers. No fallback and no content/secrets logging."""
+"""Replaceable async providers with optional Medical availability fallback."""
 
+import asyncio
 import re
 import uuid
 
@@ -193,6 +194,62 @@ class RunPodProvider:
         }
 
 
+class AutoMedicalProvider(RunPodProvider):
+    """Prefer local, then RunPod when an endpoint cannot accept the request."""
+
+    def __init__(self, settings):
+        from app.ai.model_service import ModelServiceClient, ModelServiceError
+
+        local_settings = settings.model_copy(update={
+            "model_service_base_url": settings.medical_local_base_url,
+            "model_service_api_key": settings.medical_local_api_key,
+            "runpod_pod_id": "",
+            "model_service_connect_timeout_seconds": settings.practice_local_connect_seconds,
+            "model_service_read_timeout_seconds": settings.practice_local_medical_read_seconds,
+        })
+        self.request_id = None
+        self.backends = []
+        for name, config in (("local", local_settings), ("runpod", settings)):
+            try:
+                self.backends.append((name, ModelServiceClient(config)))
+            except ModelServiceError:
+                continue
+        if not self.backends:
+            raise ServiceError("MEDICAL_AUTO_NOT_CONFIGURED", 503)
+
+    async def evaluate(self, stage, payload, retry=False):
+        from app.ai.model_service import ModelServiceError
+
+        if stage != "medical":
+            raise ServiceError("HTTP_STAGE_NOT_CONFIGURED", 503)
+        request_id = self.request_id or str(uuid.uuid4())
+        last_error = None
+        for name, client in self.backends:
+            try:
+                await asyncio.wait_for(client.ready(timeout=httpx.Timeout(2)), timeout=2.5)
+            except (ModelServiceError, TimeoutError) as exc:
+                last_error = exc
+                continue
+            try:
+                result = await client.medical_evaluate(payload, request_id=request_id)
+            except ModelServiceError as exc:
+                if exc.may_have_started or (exc.code not in {
+                    "MODEL_SERVICE_UNAVAILABLE", "MODEL_SERVICE_UNAUTHORIZED",
+                    "MODEL_SERVICE_BUSY", "MODEL_SERVICE_NOT_READY",
+                } and exc.upstream_status != 404):
+                    # A timeout or invalid output may mean inference already ran.
+                    raise
+                last_error = exc
+                continue
+            return result.value, {
+                "execution_mode": "http", "provider": name, "request_id": request_id,
+                "model_metadata": result.model_metadata, "timing": result.timing,
+            }
+        if isinstance(last_error, ModelServiceError):
+            raise last_error
+        raise ServiceError("MODEL_SERVICE_UNAVAILABLE", 503)
+
+
 def get_provider(settings):
     if settings.practice_provider != "mock" and not settings.model_calls_enabled:
         raise ServiceError("MODEL_CALLS_DISABLED", 503)
@@ -201,7 +258,16 @@ def get_provider(settings):
             raise ServiceError("MOCK_FORBIDDEN", 503)
         return MockProvider(settings.practice_mock_scenario)
     if settings.practice_provider == "http":
-        return HTTPProvider(settings)
+        stages = (
+            ("medical", "teaching")
+            if settings.practice_feedback_mode == "teaching_model"
+            else ("medical",)
+        )
+        return HTTPProvider(settings, stages=stages)
     if settings.practice_provider == "runpod":
         return RunPodProvider(settings)
+    if settings.practice_provider == "auto":
+        if settings.practice_feedback_mode != "reference":
+            raise ServiceError("MEDICAL_AUTO_REQUIRES_REFERENCE_FEEDBACK", 503)
+        return AutoMedicalProvider(settings)
     raise ServiceError("UNKNOWN_PROVIDER", 503)

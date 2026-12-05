@@ -1,13 +1,15 @@
 # Medical inference service (MVP, RunPod)
 
-**Production hai model:** pull GitHub rồi dùng `bash scripts/runpod/start_model_service.sh`
-từ repo gốc trên Pod. Xem [deploy qua GitHub](../../docs/runpod-github-deploy.md),
+Chạy `bash scripts/runpod/start_model_service.sh` từ repo gốc trên Pod.
+Launcher dùng `medical_service.main:create_deployment_app --factory`.
+Mặc định `PRACTICE_FEEDBACK_MODE=reference` chỉ kiểm tra và nạp Medical.
+`/ready` phản ánh các model đã cấu hình trên service đó.
+Khi chọn `PRACTICE_FEEDBACK_MODE=teaching_model`, launcher dùng app hai model
+`medical_service.unified:app`; cả hai model phải sẵn sàng. Xem
+[quyết định triển khai MVP](../../docs/practice-reference-feedback.md),
 [hướng dẫn unified](../../docs/unified-model-service.md) và
-[runpod.env.example](runpod.env.example). Entrypoint `medical_service.unified:app`
-nạp Medical + Teaching, một port 8000, `/ready` yêu cầu cả hai sẵn sàng.
-`medical_service.main:app` là alias của cùng app unified; cả hai entrypoint đều
-yêu cầu Teaching. Phần dưới mô tả chi tiết Medical, cần cấu hình thêm Teaching
-như hướng dẫn unified. Log mặc định: `/workspace/outputs/model-service.log`.
+[runpod.env.example](runpod.env.example).
+Log mặc định nằm tại `/workspace/outputs/model-service.log`.
 
 Service riêng, không import backend nghiệp vụ, không đọc DB/dataset và không
 retrieval/orchestration. Chỉ nạp artifact local đã provision; không tải weights,

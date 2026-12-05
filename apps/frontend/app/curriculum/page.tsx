@@ -23,7 +23,7 @@ export default function CurriculumPage() {
   const course = data?.nodes.find(n => n.id === selected);
   const prior = data?.nodes.filter(n => n.type === "Course" && n.study_role === "prior_outcomes_only") ?? [];
   return <main className="container library"><PageHeading title="Khung chương trình" description="Tham khảo học phần và nguồn chương trình; nội dung từng môn cần giảng viên xác nhận."/><ResourceNav/>
-    <p className="notice">Lộ trình dành cho bác sĩ nội trú đã học các học phần nền tảng. Round 2 học 4 môn bắt buộc; Round 3 chọn 4 trong 8 môn tự chọn. Tổng yêu cầu: 40 tín chỉ. Đề cương và bài học chi tiết vẫn chờ giảng viên xác nhận.</p>
+    <p className="notice">Theo bảng chương trình, B21CN1–B21CN6 bắt buộc năm 1, B21CN7–B21CN10 bắt buộc năm 2. B21CN11–B21CN18 là thực hành nâng cao tự chọn 4/8, ghi 0 tín chỉ lý thuyết. Phạm vi ôn tập trên web được mở theo tài liệu hiện có.</p>
     {(authError || error) && <p className="error" role="alert">{authError || error}</p>}
     {!data && !error && !authError && <p role="status">Đang tải chương trình…</p>}
     {data && <><div className="curriculum-layout"><section className="card wide"><h2>Học phần chuyên ngành</h2>
@@ -39,7 +39,7 @@ export default function CurriculumPage() {
         <p><Link href={nodeHref(course.id)}>Xem thông tin và bằng chứng nguồn</Link></p><h3>Nội dung tham khảo từ sách</h3>
         {course.suggested_topics?.length ? <><p className="muted">Phân nhóm tham khảo; chưa thay thế đề cương chính thức.</p>{course.suggested_topics.map((t, i) => <div className="content-block" key={i}><h4>{t.title}</h4>{t.source_ids.map(s => <p key={s}><Link href={`/knowledge?book=${s}&q=${encodeURIComponent(t.title.split(" ").slice(0, 3).join(" "))}`}>Tìm chủ đề trong {s === "SRC_ORTHO_EMERGENCY_001" ? "Cấp cứu ngoại khoa (2006)" : "Bệnh học ngoại khoa (2021)"}</Link> · <Link href={`/sources?id=${s}`}>Mục lục sách</Link></p>)}</div>)}</> : <p className="muted">Chưa có tài liệu được gắn với học phần này. Hệ thống giữ vị trí để bổ sung sau khi nhận đề cương.</p>}
       </> : <><h2>Nội dung học phần</h2><p>Chọn một môn chuyên ngành để xem thông tin và tài liệu tham khảo. Các môn đã học trước chỉ giữ yêu cầu đầu ra ở phần nền tảng bên dưới.</p></>}</section></div>
-      <details className="card wide prior-outcomes"><summary>Nền tảng đầu vào — chỉ xem yêu cầu đầu ra</summary><p className="muted">Các học phần ở giai đoạn trước được giữ để đối chiếu nền tảng, không xếp thành bài học bắt buộc trên web. Đây là giả định về đối tượng sử dụng, không tự xác nhận từng học viên đã đạt năng lực.</p>
+      <details className="card wide prior-outcomes"><summary>Các học phần khác trong khung chương trình</summary><p className="muted">Các mục dưới đây dùng để tra cứu khung chương trình. Tình trạng có bài trên web được hiển thị ở danh mục Học phần.</p>
         <ul className="clean-list">{prior.sort((a, b) => String(a.metadata.course_code).localeCompare(String(b.metadata.course_code), "vi", {numeric: true})).map(n => <li key={n.id}><details><summary>{n.title} · {n.metadata.course_code}</summary><p>Chuẩn đầu ra riêng của học phần: <strong>đang chờ giảng viên cung cấp hoặc xác nhận</strong>.</p><p className="muted">Chuẩn đầu ra cấp chương trình ở dưới là nguồn tham khảo chung, chưa thay thế chuẩn của môn này.</p></details></li>)}</ul>
         {data.nodes.filter(n => n.type === "CurriculumRequirement").map(n => <p key={n.id}>{n.title}{n.metadata.required_level && <> · {String(n.metadata.required_level)}</>}</p>)}
       </details>

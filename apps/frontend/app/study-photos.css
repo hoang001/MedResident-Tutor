@@ -1,0 +1,120 @@
+.login-photo-layout {
+  gap: clamp(24px, 4vw, 56px);
+}
+
+.login-photo-layout .auth-context {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 500px;
+  padding: clamp(24px, 4vw, 46px);
+  border-radius: 12px;
+  color: white;
+  background: linear-gradient(0deg, #10253f 5%, rgb(16 37 63 / 94%) 42%, rgb(16 37 63 / 72%) 64%, rgb(16 37 63 / 13%) 100%),
+    var(--navy-deep) url("/study-photos/residency.webp") center 34% / cover no-repeat;
+}
+
+.login-photo-layout .auth-context h2 {
+  color: inherit;
+  margin-bottom: 10px;
+}
+
+.login-photo-layout .auth-context > p,
+.login-photo-layout .auth-context li span {
+  color: #edf3fb;
+}
+
+.login-photo-layout .auth-context li svg {
+  color: #a9e3e0;
+  flex: none;
+}
+
+.login-photo-layout .auth-context ul {
+  margin: 18px 0 0;
+}
+
+.welcome-panel {
+  background: linear-gradient(90deg, rgb(16 37 63 / 99%), rgb(16 37 63 / 93%) 55%, rgb(16 37 63 / 78%)),
+    var(--navy-deep) url("/study-photos/practice.webp") center 43% / cover no-repeat;
+}
+
+.app-shell .sidebar {
+  background: linear-gradient(180deg, var(--navy) 52%, rgb(20 45 78 / 90%) 84%, rgb(20 45 78 / 94%)),
+    var(--navy) url("/study-photos/books.webp") center bottom / auto 42% no-repeat;
+}
+
+.source-grid .course-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.course-photo-heading {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-self: stretch;
+  min-height: 152px;
+  padding: 20px;
+  overflow: hidden;
+  color: white;
+  background: var(--navy-deep);
+}
+
+.course-photo-heading img {
+  z-index: -2;
+  object-fit: cover;
+  object-position: center 42%;
+}
+
+.course-photo-heading::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  content: "";
+  background: linear-gradient(0deg, rgb(16 37 63 / 98%), rgb(16 37 63 / 83%) 37%, rgb(16 37 63 / 21%) 100%);
+}
+
+.course-card .course-photo-heading h2 {
+  margin: 0;
+  color: inherit;
+  text-wrap: balance;
+}
+
+.course-card .course-photo-heading .helper {
+  color: #edf3fb;
+}
+
+.course-photo-details {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 20px;
+}
+
+.course-photo-details > p:first-child {
+  margin-top: 0;
+}
+
+@media (max-width: 900px) {
+  .login-photo-layout .auth-context {
+    min-height: 182px;
+    padding: 20px 24px;
+  }
+
+  .login-photo-layout .auth-context h2 {
+    font-size: 1.45rem;
+  }
+
+  .login-photo-layout .auth-context > p {
+    margin: 0;
+  }
+
+  .login-photo-layout .auth-context ul {
+    display: none;
+  }
+}

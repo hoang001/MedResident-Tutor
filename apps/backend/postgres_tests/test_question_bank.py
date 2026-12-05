@@ -66,7 +66,13 @@ async def bank(imported_schema, tmp_path, monkeypatch):
         app.dependency_overrides.clear()
 
 
-async def test_bank_lifecycle_and_immutable_attempt(bank):
+async def test_bank_lifecycle_and_immutable_attempt(bank, monkeypatch):
+    from app.ai.retrieval import factory as retrieval
+
+    def unexpected_retrieval(*args, **kwargs):
+        pytest.fail("Approved package must not call KG or vector retrieval")
+
+    monkeypatch.setattr(retrieval, "create_retriever", unexpected_retrieval)
     client, factory, state, admin, learner = bank
     created = await client.post("/api/v1/admin/questions", json=BODY)
     assert created.status_code == 201, created.text
@@ -105,9 +111,16 @@ async def test_bank_lifecycle_and_immutable_attempt(bank):
     assert attempt["status"] == "completed"
     assert len(attempt["medical_evaluation"]["rubric_scores"]) == 3
     assert attempt["medical_evaluation"]["max_score"] == 6 and len(attempt["evidence"]) == 2
+    assert attempt["reference_feedback"]["source"] == "approved_reference"
+    assert attempt["reference_feedback"]["reference_answer"] == BODY["reference_answer"]
+    assert attempt["reference_feedback"]["criteria"][0]["source_unit_ids"] == ["FIXTURE_SU_A"]
+    assert attempt["teaching_feedback"] is None
     state["user"] = admin
     update = copy.deepcopy(BODY)
-    update.update(version=q["version"], content="Changed current question", max_score=8)
+    update.update(
+        version=q["version"], content="Changed current question", max_score=8,
+        reference_answer="New revision reference",
+    )
     update["criteria"] = [
         {**BODY["criteria"][0], "criterion_id": ids[0]},
         {**BODY["criteria"][2], "criterion_id": ids[2]},

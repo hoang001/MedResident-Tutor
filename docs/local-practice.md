@@ -1,8 +1,9 @@
 # Luồng luyện tập local
 
-Luồng RunPod một service cho Medical + Teaching và lệnh kiểm tra readiness mới:
-[unified-model-service.md](unified-model-service.md). Provider `runpod` được bật
-tường minh; lỗi service không tự chuyển sang mock.
+Luồng mặc định dùng Medical và phản hồi theo nguồn đã lưu. Xem
+[cấu hình, triển khai và màn hình kết quả MVP](practice-reference-feedback.md).
+Các ghi chú thử nghiệm hai model trước đây nằm ở
+[unified-model-service.md](unified-model-service.md).
 
 Kiểm chứng mới cho câu hỏi sách: [retrieval → Medical ngày 11/11/2026](retrieval-medical-integration-20261111.md). Retrieval mặc định vẫn là `prelinked`; cấu hình `hybrid`/`vector` được kiểm tra trong backend riêng, không tự chuyển provider của web chính.
 
@@ -49,7 +50,7 @@ Tất cả endpoint yêu cầu Bearer token từ `/auth/login`:
 
 | Method | Path sau /api/v1 | Ý nghĩa |
 |---|---|---|
-| GET | /practice/config | Chỉ trả execution_mode |
+| GET | /practice/config | Trả execution_mode, feedback_mode và timeout phía trình duyệt nếu dùng HTTP |
 | GET | /practice/questions | ID và nội dung câu hỏi có rubric/evidence trực tiếp |
 | GET | /practice/questions/{external_id} | ID và nội dung; không rubric/reference/gold |
 | POST | /practice/attempts | `{question_id, student_answer}` + header `Idempotency-Key` (1–128 ký tự) |

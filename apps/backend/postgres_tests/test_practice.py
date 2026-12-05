@@ -7,12 +7,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.common.enums import UserRole
+from app.core.config import Settings
 from app.integration.importer import import_case
 from app.modules.practice import router as routes
+from app.modules.practice import service
 from app.modules.practice.contracts import ServiceError
 from app.modules.practice.models import PracticeAttempt
 from app.modules.practice.providers import MockProvider, get_provider
-from app.modules.practice.service import owned, process, submit
+from app.modules.practice.service import owned, process, submit, view
 from app.modules.progress.models import LearningResult
 from app.modules.users.models import User
 from postgres_tests.conftest import MANIFEST
@@ -51,7 +53,8 @@ async def test_success_reload_and_isolation(practice, monkeypatch):
             qs = (await client.get("/api/v1/practice/questions")).json()
             assert set(qs[0]) == {"question_id", "question"}
             detail = (await client.get("/api/v1/practice/questions/" + QID)).json()
-            assert detail == qs[0]
+            assert {key: detail[key] for key in qs[0]} == qs[0]
+            assert detail["course_codes"] == ["B21CN1"]
             body = {"question_id": QID, "student_answer": "Runtime answer"}
             res = await client.post(
                 "/api/v1/practice/attempts", json=body, headers={"Idempotency-Key": "one"}
@@ -66,12 +69,14 @@ async def test_success_reload_and_isolation(practice, monkeypatch):
             assert data["evidence"][0]["page_start"] == 16
             assert data["provenance"][0]["printed_page_start"] == 15
             assert len(data["snapshot_hash"]) == 64
-            assert "reference_answer" not in str(data)
+            assert data["reference_feedback"]["source"] == "prelinked_reference"
+            assert data["reference_feedback"]["criteria"][0]["attainment"] == "not_met"
+            assert data["teaching_feedback"] is None
             repeat = await client.post(
                 "/api/v1/practice/attempts", json=body, headers={"Idempotency-Key": "one"}
             )
             assert repeat.json()["id"] == data["id"]
-            assert p.calls == {"medical": 1, "teaching": 1}
+            assert p.calls == {"medical": 1, "teaching": 0}
             conflict = await client.post(
                 "/api/v1/practice/attempts",
                 json={**body, "student_answer": "Different"},
@@ -126,17 +131,23 @@ async def test_success_reload_and_isolation(practice, monkeypatch):
 async def test_errors_persist(practice, scenario, status, code):
     factory, admin = practice
     p = MockProvider(scenario)
-    aid, _ = await submit(factory, admin, QID, "Answer", "key", p)
-    await process(factory, admin, aid, p, 5)
+    mode = "teaching_model" if status == "teaching_failed" else "reference"
+    aid, _ = await submit(
+        factory, admin, QID, "Answer", "key", p,
+        retrieval_settings=Settings(_env_file=None, practice_feedback_mode=mode),
+    )
+    await process(factory, admin, aid, p, 5, current_feedback_mode=mode)
     row = await load(factory, admin, aid)
     assert row.status == status
     assert row.stage_error["code"] == code
     assert (row.medical_evaluation is not None) == status.startswith("teaching")
     assert row.teaching_feedback is None
+    if status == "medical_failed":
+        assert view(row).get("reference_feedback") is None
     if scenario == "teaching_error":
         original = row.medical_evaluation
         medical_invocation = row.provider_metadata["medical"]["invocation_id"]
-        await process(factory, admin, aid, p, 5, retry=True)
+        await process(factory, admin, aid, p, 5, retry=True, current_feedback_mode=mode)
         row = await load(factory, admin, aid)
         assert row.status == "completed"
         assert row.medical_evaluation == original
@@ -154,7 +165,7 @@ async def test_concurrent_idempotency_and_claims(practice):
     assert sum(r[1] for r in results) == 1
     aid = results[0][0]
     await asyncio.gather(*(process(factory, admin, aid, p, 5) for _ in range(5)))
-    assert p.calls == {"medical": 1, "teaching": 1}
+    assert p.calls == {"medical": 1, "teaching": 0}
     assert (await load(factory, admin, aid)).status == "completed"
     async with factory() as s:
         assert await s.scalar(select(func.count()).select_from(PracticeAttempt)) == 1
@@ -165,6 +176,26 @@ async def test_authentication_required(practice):
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         assert (await client.get("/api/v1/practice/questions")).status_code == 401
+
+
+async def test_reference_presentation_failure_keeps_valid_medical(practice, monkeypatch):
+    factory, admin = practice
+    p = MockProvider("teaching_invalid")
+    aid, _ = await submit(factory, admin, QID, "Answer", "reference-failure", p)
+    await process(factory, admin, aid, p, 5)
+    row = await load(factory, admin, aid)
+
+    def broken_projection(*args):
+        raise ValueError("synthetic projection failure")
+
+    monkeypatch.setattr(service, "compose_reference", broken_projection)
+    result = view(row)
+    assert result["status"] == "completed"
+    assert result["medical_evaluation"] == row.medical_evaluation
+    assert result["evidence"]
+    assert result["stage_error"] == {"stage": "reference", "code": "REFERENCE_UNAVAILABLE"}
+    assert result["can_retry"] is False
+    assert p.calls == {"medical": 1, "teaching": 0}
 
 
 async def test_actual_timeout_and_expired_claim(practice):

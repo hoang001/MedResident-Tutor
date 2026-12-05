@@ -16,6 +16,7 @@ from knowledge_pipeline.neo4j_export import read_graph
 from .contracts import TYPES
 from .loader import NESTED, dry_run_loader
 from .validation import cycle_if_added
+from .web_guard import protect_web_changes
 
 
 def merge_unique(left, right):
@@ -329,7 +330,7 @@ def import_review(graph_file, audit_folder, *, env_file=DEFAULT_ENV_FILE, apply=
     write_json(folder / "import-manifest.json", manifest)
     committed = False
     try:
-        with GraphDatabase.driver(
+        with protect_web_changes(values, graph, apply), GraphDatabase.driver(
             values["NEO4J_URI"],
             auth=(values["NEO4J_USERNAME"], values["NEO4J_PASSWORD"]),
             connection_timeout=5,

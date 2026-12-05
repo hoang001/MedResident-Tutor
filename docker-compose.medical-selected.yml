@@ -1,0 +1,34 @@
+﻿services:
+  backend:
+    environment:
+      MODEL_CALLS_ENABLED: "true"
+      PRACTICE_PROVIDER: http
+      PRACTICE_FEEDBACK_MODE: reference
+      PRACTICE_RUNTIME_PROFILE: local
+      PRACTICE_LOCAL_MEDICAL_READ_SECONDS: "180"
+      MEDICAL_API_FORMAT: service
+      MEDICAL_SERVICE_URL: http://medical-selected:8101
+      MEDICAL_SERVICE_API_KEY: ${MEDICAL_SELECTED_KEY:?Use the local Medical launcher}
+  medical-selected:
+    image: medresident-tutor-backend:latest
+    profiles: [medical-selected]
+    restart: "no"
+    working_dir: /workspace
+    entrypoint: [/opt/local-models-venv/bin/python, -m, local_model_testing.serve_medical_selected]
+    gpus:
+      - driver: nvidia
+        device_ids: ["0"]
+    environment:
+      MEDICAL_LOCAL_VERSION: ${MEDICAL_LOCAL_VERSION:-V3}
+      MEDICAL_LOCAL_API_KEY: ${MEDICAL_SELECTED_KEY:?Use the local Medical launcher}
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONPATH: /workspace:/workspace/model-training:/workspace/services/medical
+    volumes:
+      - .:/workspace:ro
+      - medical_runtime:/opt/local-models-venv:ro
+volumes:
+  medical_runtime:
+    external: true
+    name: medresident-local-model-venv

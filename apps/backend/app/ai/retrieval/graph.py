@@ -62,10 +62,10 @@ class Neo4jEvidenceRepository:
         self.settings = settings
         self.driver = None
 
-    async def lookup(self, concept_ids):
+    async def lookup(self, concept_ids, *, question=None):
         result = GraphCandidates("live_neo4j")
         ids = list(dict.fromkeys(concept_ids))[:3]
-        if not ids:
+        if not ids and not question:
             return result
         s = self.settings
         if not all((s.neo4j_uri, s.neo4j_username, s.neo4j_password)):
@@ -84,6 +84,18 @@ class Neo4jEvidenceRepository:
                 database=s.neo4j_database, default_access_mode=READ_ACCESS
             ) as session:
                 async with await session.begin_transaction(timeout=8) as tx:
+                    if question and len(ids) < 3:
+                        result.requests += 1
+                        matches = await tx.run(
+                            "MATCH (n:MedicalConcept) WHERE n.id IS NOT NULL AND NOT n.id IN $ids "
+                            "AND any(term IN [n.name]+coalesce(n.aliases,[]) "
+                            "WHERE size(term)>=5 AND toLower($question) CONTAINS toLower(term)) "
+                            "RETURN n.id AS id ORDER BY size(n.name) DESC,n.id LIMIT $limit",
+                            question=question, ids=ids, limit=3-len(ids),
+                        )
+                        ids.extend(row["id"] for row in await matches.data())
+                    if not ids:
+                        return result
                     result.requests += 1
                     records = await tx.run(
                         "MATCH (n) WHERE n.id IN $ids AND (n:MedicalConcept OR n:Skill) "

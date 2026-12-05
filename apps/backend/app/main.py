@@ -1,7 +1,8 @@
+import asyncio
 import logging
 import re
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -22,8 +23,17 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    yield
-    await get_graph_store().close()
+    from app.modules.kg_admin.jobs import worker
+
+    task = asyncio.create_task(worker()) if settings.kg_extract_provider != "off" else None
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        await get_graph_store().close()
 
 
 app = FastAPI(title=settings.app_name, debug=False, lifespan=lifespan)

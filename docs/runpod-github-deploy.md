@@ -1,5 +1,9 @@
 # Deploy Medical + Teaching qua GitHub
 
+Tài liệu này mô tả cấu hình hai model. Từ MVP phản hồi theo nguồn, hãy đặt
+`PRACTICE_FEEDBACK_MODE=teaching_model` trên cả backend và model service nếu
+muốn chạy cấu hình dưới đây. Xem [luồng mặc định và readiness](practice-reference-feedback.md).
+
 Luồng chính thức: **PC local → implement/test → commit/push GitHub → người vận
 hành chạy bootstrap/pull trên Pod → restart model service → gửi log nếu lỗi**.
 Repository GitHub là source of truth. Tất cả thay đổi ở đây là code/scripts/docs
