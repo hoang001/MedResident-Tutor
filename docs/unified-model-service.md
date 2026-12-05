@@ -1,5 +1,9 @@
 # Một RunPod service cho Medical và Teaching
 
+Tài liệu ghi lại triển khai và thực nghiệm hai model. Với launcher hiện tại,
+chọn `PRACTICE_FEEDBACK_MODE=teaching_model` để tiếp tục dùng luồng dưới đây.
+[Kiến trúc MVP và cấu hình mặc định](practice-reference-feedback.md).
+
 Luồng deploy chính thức và các lệnh một dòng hiện tại:
 [GitHub → bootstrap → model service](runpod-github-deploy.md).
 

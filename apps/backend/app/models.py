@@ -1,5 +1,6 @@
 """Import all mapped classes so Alembic and test metadata see every table."""
 
+from app.modules.courses.models import CourseQuestionOverride, PracticeCourse
 from app.modules.documents.models import (
     Concept,
     ConceptRelation,
@@ -10,6 +11,7 @@ from app.modules.documents.models import (
 )
 from app.modules.documents.source_units import SourceUnit
 from app.modules.exams.models import Exam, ExamAttempt, ExamQuestion, UserAnswer
+from app.modules.kg_admin.models import KGRecord
 from app.modules.practice.models import PracticeAttempt
 from app.modules.progress.models import LearningResult
 from app.modules.questions.models import (
@@ -26,6 +28,7 @@ from app.modules.topics.models import Topic
 from app.modules.users.models import User
 
 __all__ = [
+    "PracticeCourse",
     "KnowledgeReview",
     "StudyRecord",
     "StudySession",
@@ -51,4 +54,5 @@ __all__ = [
     "Topic",
     "User",
     "UserAnswer",
+    "KGRecord",
 ]

@@ -1,4 +1,4 @@
-"""CPU-only artifact preflight followed by the single two-model Uvicorn process."""
+"""CPU-only artifact preflight followed by the configured Uvicorn process."""
 
 import argparse
 import json
@@ -7,16 +7,17 @@ import sys
 from pathlib import Path
 
 from .config import Settings, TeachingSettings, shared_api_key_variable
+from .main import feedback_mode
 from .processes import ensure_port_available
 from .runner import check_artifacts, sha256
 from .teaching import TeachingRunner
 from .validation import ServiceError
 
 
-def deployment_hashes():
+def deployment_hashes(stages):
     """Inventory local files only; computing hashes alone does not establish V1 provenance."""
     result = {}
-    for prefix in ("MEDICAL", "TEACHING"):
+    for prefix in stages:
         try:
             base = Path(os.environ[prefix + "_BASE_MODEL_PATH"])
             adapter = Path(os.environ[prefix + "_ADAPTER_PATH"])
@@ -34,8 +35,8 @@ def deployment_hashes():
     return result
 
 
-def verify_deployment():
-    actual = deployment_hashes()
+def verify_deployment(stages):
+    actual = deployment_hashes(stages)
     computed = set()
     for name, value in actual.items():
         if not os.environ.get(name, "").strip():
@@ -46,6 +47,8 @@ def verify_deployment():
         ("MEDICAL", Settings, check_artifacts),
         ("TEACHING", TeachingSettings, lambda settings: TeachingRunner(settings)._check()),
     ):
+        if name not in stages:
+            continue
         try:
             settings = config.from_env(api_key_variable=key_variable)
             metadata = check(settings)
@@ -82,15 +85,16 @@ def main(argv=None):
         help="Print local SHA-256 inventory; no GPU/key required",
     )
     mode.add_argument(
-        "--check-only", action="store_true", help="Verify both artifact sets without loading a GPU"
+        "--check-only", action="store_true", help="Verify configured artifacts without loading a GPU"
     )
     args = parser.parse_args(argv)
     try:
+        stages = ("MEDICAL", "TEACHING") if feedback_mode() == "teaching_model" else ("MEDICAL",)
         if args.print_hashes:
-            for name, value in deployment_hashes().items():
+            for name, value in deployment_hashes(stages).items():
                 print(f"{name}={value}", flush=True)
             return 0
-        verify_deployment()
+        verify_deployment(stages)
         # Artifact/key validation must succeed before stopping the healthy old service.
         if not args.check_only:
             ensure_port_available()
@@ -113,7 +117,8 @@ def main(argv=None):
             sys.executable,
             "-m",
             "uvicorn",
-            "medical_service.unified:app",
+            "medical_service.main:create_deployment_app",
+            "--factory",
             "--host",
             "0.0.0.0",
             "--port",

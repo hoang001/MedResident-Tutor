@@ -11,7 +11,11 @@ from pathlib import Path
 
 from .validation import ServiceError
 
-ENTRYPOINTS = {"medical_service.main:app", "medical_service.unified:app"}
+ENTRYPOINTS = {
+    "medical_service.main:app",
+    "medical_service.main:create_deployment_app",
+    "medical_service.unified:app",
+}
 PROC_ROOT = Path("/proc")
 
 

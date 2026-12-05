@@ -17,6 +17,7 @@ KEY = "synthetic-service-key-only"
 
 @pytest.fixture
 def deployment(tmp_path, monkeypatch):
+    monkeypatch.setenv("PRACTICE_FEEDBACK_MODE", "teaching_model")
     monkeypatch.setenv("MODEL_SERVICE_API_KEY", KEY)
     monkeypatch.setenv("MEDICAL_API_KEY", "short-legacy-key")
     monkeypatch.setenv("WEB_CONCURRENCY", "1")
@@ -44,7 +45,7 @@ def deployment(tmp_path, monkeypatch):
         monkeypatch.setenv(prefix + "_BASE_MODEL_PATH", str(base))
         monkeypatch.setenv(prefix + "_ADAPTER_PATH", str(adapter))
         paths[prefix] = (base, adapter)
-    hashes = bootstrap.deployment_hashes()
+    hashes = bootstrap.deployment_hashes(("MEDICAL", "TEACHING"))
     for name, value in hashes.items():
         monkeypatch.setenv(name, value)
     return paths, hashes
@@ -122,7 +123,8 @@ def test_start_execs_one_server_and_reuses_legacy_key(deployment, monkeypatch, c
                 sys.executable,
                 "-m",
                 "uvicorn",
-                "medical_service.unified:app",
+                "medical_service.main:create_deployment_app",
+                "--factory",
                 "--host",
                 "0.0.0.0",
                 "--port",
@@ -170,11 +172,23 @@ def test_main_entrypoint_uses_one_unified_app_and_both_configs(deployment, monke
         monkeypatch.delitem(sys.modules, name, raising=False)
     main = importlib.import_module("medical_service.main")
     unified = importlib.import_module("medical_service.unified")
-    assert main.app is unified.app is marker
+    assert main.create_deployment_app() is unified.app is marker
     assert len(captured) == 1
     settings, kwargs = captured[0]
     assert kwargs["require_teaching"] is True
     assert settings.api_key == kwargs["teaching_settings"].api_key == KEY
+
+
+def test_default_preflight_and_app_use_only_medical(deployment, monkeypatch, capsys):
+    from medical_service import main
+
+    monkeypatch.delenv("PRACTICE_FEEDBACK_MODE")
+    monkeypatch.delenv("TEACHING_BASE_MODEL_PATH")
+    monkeypatch.delenv("TEACHING_ADAPTER_PATH")
+    assert bootstrap.main(["--check-only"]) == 0
+    assert json.loads(capsys.readouterr().out)["stage"] == "MEDICAL"
+    app = main.create_deployment_app()
+    assert app is not None
 
 
 def test_shell_loads_env_sets_paths_and_appends_log_without_printing_key(tmp_path):

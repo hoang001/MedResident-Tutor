@@ -1,0 +1,142 @@
+.banner,
+.resourceLink {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--navy-deep);
+  color: white;
+}
+
+.photo {
+  z-index: -2;
+  object-fit: cover;
+}
+
+.banner::before,
+.resourceLink::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  content: "";
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  min-height: 340px;
+  padding: clamp(24px, 5vw, 64px);
+}
+
+.banner .photo {
+  object-position: 66% 45%;
+}
+
+.banner::before {
+  background: linear-gradient(90deg, rgb(16 37 63 / 98%) 0%, rgb(16 37 63 / 91%) 35%, rgb(16 37 63 / 20%) 82%);
+}
+
+.bannerContent {
+  max-width: min(100%, 390px);
+}
+
+.bannerContent h2 {
+  margin: 0;
+  color: inherit;
+  font-size: clamp(1.8rem, 4vw, 2.65rem);
+  line-height: 1.13;
+  text-wrap: balance;
+}
+
+.bannerContent p {
+  margin: 12px 0 22px;
+  color: #edf3fb;
+}
+
+.resources {
+  margin-top: 38px;
+}
+
+.resources h2 {
+  margin-bottom: 6px;
+}
+
+.resources p {
+  max-width: 68ch;
+  margin: 0 0 18px;
+}
+
+.resourceGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.resourceLink {
+  display: flex;
+  align-items: flex-end;
+  min-height: 184px;
+  padding: 17px;
+  text-decoration: none;
+}
+
+.resourceLink::before {
+  background: linear-gradient(0deg, rgb(16 37 63 / 98%) 0%, rgb(16 37 63 / 84%) 24%, rgb(16 37 63 / 12%) 74%);
+}
+
+.resourceLink span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  font-weight: 700;
+}
+
+.resourceLink svg {
+  flex: none;
+}
+
+.resourceLink:hover {
+  color: white;
+}
+
+.resourceLink:hover span {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.resourceLink:focus-visible {
+  outline-color: white;
+  outline-offset: -5px;
+}
+
+.bannerContent a:focus-visible {
+  outline-color: white;
+}
+
+@media (max-width: 760px) {
+  .banner {
+    min-height: 365px;
+    align-items: flex-end;
+  }
+
+  .banner .photo {
+    object-position: 73% 35%;
+  }
+
+  .banner::before {
+    background: linear-gradient(0deg, rgb(16 37 63 / 99%) 0%, rgb(16 37 63 / 94%) 42%, rgb(16 37 63 / 22%) 85%);
+  }
+
+  .resourceGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .resourceLink {
+    min-height: 150px;
+  }
+}

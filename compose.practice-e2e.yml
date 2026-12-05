@@ -23,6 +23,7 @@ services:
       JWT_SECRET_KEY: isolated-browser-tests-only-secret-at-least-32-characters
       FILE_STORAGE_PATH: /test-uploads
       PRACTICE_PROVIDER: mock
+      PRACTICE_FEEDBACK_MODE: ${E2E_FEEDBACK_MODE:-reference}
       PRACTICE_MOCK_SCENARIO: ${E2E_MOCK_SCENARIO:-success}
       CORS_ORIGINS: '["http://frontend:3000","http://localhost:3100"]'
     volumes:

@@ -16,6 +16,15 @@ A runnable medical-resident **learning support** system with FastAPI, Next.js, P
 
 See [architecture details](docs/architecture.md) and [database notes](docs/database.md).
 
+The [course workspace guide](docs/course-workspace.md) describes the learner's default entry,
+the PostgreSQL catalogue, and the curriculum inventory. The separate
+[Medical V2 development report](docs/experiments/medical-grounded-v2.md) documents the offline
+rubric and evidence replay contract.
+
+Essay practice defaults to one validated Medical evaluation followed by a source-linked result
+from the saved revision. See [MVP practice configuration and deployment](docs/practice-reference-feedback.md)
+for the optional Teaching stage.
+
 ## Repository structure
 
 ```text
@@ -160,3 +169,6 @@ The student workspace includes exercise search, answering, source-linked results
 
 Create a local `.env` from `.env.example` and replace its credential placeholders. Source books, teacher materials, model/adapter weights, database contents and generated evidence/benchmark artifacts stay local. Cloning this repository does not restore the current learning database or Neo4j data; see [publication and data boundaries](docs/github-publication.md).
 
+How to run:
+
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/medical-local-selected.ps1 -Mode Run

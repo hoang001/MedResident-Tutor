@@ -23,10 +23,12 @@ class ServiceStatus(TypedDict):
 
 
 class ModelServiceError(ServiceError):
-    def __init__(self, code: str, status: int, *, upstream_status=None, upstream_code=None):
+    def __init__(self, code: str, status: int, *, upstream_status=None, upstream_code=None,
+                 may_have_started=False):
         super().__init__(code, status)
         self.upstream_status = upstream_status
         self.upstream_code = upstream_code
+        self.may_have_started = may_have_started
 
 
 @dataclass(frozen=True)
@@ -96,8 +98,12 @@ class ModelServiceClient:
             raise ModelServiceError("MODEL_SERVICE_UNAVAILABLE", 503) from None
         except (httpx.ReadTimeout, httpx.WriteTimeout):
             raise ModelServiceError("MODEL_SERVICE_TIMEOUT", 504) from None
-        except (httpx.PoolTimeout, httpx.RequestError):
+        except (httpx.PoolTimeout, httpx.ConnectError):
             raise ModelServiceError("MODEL_SERVICE_UNAVAILABLE", 503) from None
+        except httpx.RequestError:
+            raise ModelServiceError(
+                "MODEL_SERVICE_UNAVAILABLE", 503, may_have_started=method == "POST"
+            ) from None
         if not response.is_success:
             code = {
                 401: "MODEL_SERVICE_UNAUTHORIZED",
@@ -157,8 +163,8 @@ class ModelServiceClient:
             timeout=httpx.Timeout(None, connect=self._timeout.connect, write=10, pool=5),
         )
 
-    async def ready(self) -> ServiceStatus:
-        data = await self._request("GET", "/ready")
+    async def ready(self, *, timeout=None) -> ServiceStatus:
+        data = await self._request("GET", "/ready", timeout=timeout)
         if data.get("status") != "ready":
             raise ModelServiceError("MODEL_SERVICE_NOT_READY", 503)
         return {"status": "ready"}

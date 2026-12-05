@@ -1,21 +1,29 @@
 import hashlib
 import json
 import uuid
+from collections import Counter
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.exceptions import AppError, ConflictError, NotFoundError
 from app.modules.auth.dependencies import AdminUser, CurrentUser
 from app.modules.knowledge.router import Graph
+from app.modules.courses.mapping import ACTIVE, decision_codes, decisions
 from app.modules.study.models import KnowledgeReview, StudyRecord, StudySession
-from app.modules.study.questions import question_bank, question_view, search_questions
+from app.modules.study.questions import (
+    approved_questions,
+    question_bank,
+    question_view,
+    search_questions,
+)
 from app.modules.users.models import User
 
 router = APIRouter(prefix="/study", tags=["study"])
@@ -119,10 +127,28 @@ async def available_questions(snapshot, db):
         seen.add(key)
         if row.status == "needs_correction":
             blocked.add(row.node_id)
-    return {
+    path = get_settings().study_approved_questions_path
+    approved = dict(approved_questions(path, path.stat().st_mtime_ns)) if path else {}
+    from app.modules.questions.models import Question
+
+    release = Question.import_metadata["self_study_release"]
+    for record in await db.scalars(select(release).where(release["id"].as_string().is_not(None)).order_by(Question.updated_at,Question.id)):
+        approved[record["id"]] = record
+    available = {
         key: q
-        for key, q in question_bank(snapshot).items()
-        if not set(q.get("node_ids", [])) & blocked
+        for key, q in question_bank(snapshot, approved).items()
+        if not q.get("hide_from_new_study")
+        and not set(q.get("node_ids", [])) & blocked
+        and (q.get("processing_reason") not in {
+            "chapter_scope_ambiguous", "relation_endpoints_have_same_label"
+        } or q.get("reference_answer"))
+    }
+    # Identical displayed prompts may point to different sources within one chapter.
+    # Withhold them from new selections until a reviewer distinguishes their scope.
+    titles = Counter(q["title"] for q in available.values() if q["origin"] == "kg_template")
+    return {
+        key: q for key, q in available.items()
+        if q["origin"] != "kg_template" or titles[q["title"]] == 1
     }
 
 
@@ -134,12 +160,15 @@ async def questions(
     q: str = Query(default="", max_length=200),
     book: str = Query(default="", max_length=100),
     chapter: int | None = Query(default=None, ge=1),
+    course: str | None = Query(default=None, max_length=32),
     origin: Literal["all", "book", "kg"] = "all",
     focus: Literal["all", "read", "bookmarked"] = "all",
     node_id: str = Query(default="", max_length=300),
     offset: int = Query(default=0, ge=0, le=20000),
     limit: int = Query(default=20, ge=1, le=50),
 ):
+    if course is not None and course not in ACTIVE:
+        raise HTTPException(404, "Course not found")
     snapshot = await graph.snapshot()
     selected_nodes = None
     if focus != "all":
@@ -164,8 +193,13 @@ async def questions(
     if node_id:
         snapshot.get(node_id)
         selected_nodes = {node_id} if selected_nodes is None else selected_nodes & {node_id}
+    bank = await available_questions(snapshot, db)
+    if course is not None:
+        mapping = await decisions(db)
+        bank = {key: item for key, item in bank.items() if item.get("reference_answer")
+                and course in decision_codes(mapping.get(key))}
     rows = search_questions(
-        await available_questions(snapshot, db),
+        bank,
         q=q,
         book=book,
         chapter=chapter,

@@ -6,6 +6,10 @@ from uuid import uuid4
 from document_toolkit.common import fingerprint, read_json, write_json
 
 
+def new_canonical_id(kind):
+    return {"Skill": "SK_", "SampleQuestion": "SQ_"}.get(kind, "MC_") + uuid4().hex
+
+
 def load_registry(path):
     return (
         read_json(path)
@@ -40,13 +44,7 @@ def approve_decisions(path, candidates, decisions):
         ):
             raise ValueError("canonical_identity_type_mismatch")
         if cid is None:
-            cid = (
-                "SK_"
-                if kind == "Skill"
-                else "SQ_"
-                if kind == "SampleQuestion"
-                else "MC_"
-            ) + uuid4().hex
+            cid = new_canonical_id(kind)
             sample = nodes[ids[0]]
             registry["entities"][cid] = {
                 "id": cid,

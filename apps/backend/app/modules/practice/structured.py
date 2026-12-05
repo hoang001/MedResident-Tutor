@@ -22,11 +22,12 @@ class Focus(StrictModel):
 
 class Part(StrictModel):
     id: str = Field(min_length=1, max_length=80)
-    kind: Literal["single_choice", "grid_location", "short_explanation"]
+    kind: Literal["single_choice", "cloze_choice", "ordering", "grid_location", "short_explanation"]
     label: str
     max_score: int = Field(ge=0, le=10)
     options: list[Option] = Field(default_factory=list, max_length=12)
     correct_option_id: str | None = None
+    accepted_orders: list[list[str]] = Field(default_factory=list, max_length=16)
     criterion_id: str | None = None
     explanation: str = ""
     correct_feedback: str = ""
@@ -44,6 +45,16 @@ class Part(StrictModel):
             if self.max_score or ids or self.correct_option_id or self.criterion_id:
                 raise ValueError("Explanation must be unscored")
             return self
+        if self.kind == "ordering":
+            if (len(ids)<2 or len(ids)!=len(set(ids)) or self.correct_option_id is not None
+                or not self.accepted_orders or any(len(order)!=len(ids) or set(order)!=set(ids) for order in self.accepted_orders)
+                or not self.criterion_id or not self.evidence_ids or self.max_score!=1 or not self.explanation):
+                raise ValueError("Invalid ordering definition")
+            return self
+        if self.accepted_orders:
+            raise ValueError("Only ordering accepts answer orders")
+        if self.kind=="cloze_choice" and (len(ids)!=4 or self.label.count("____")!=1):
+            raise ValueError("Cloze must have one blank and four options")
         if (
             len(ids) < 2
             or len(set(ids)) != len(ids)
@@ -67,6 +78,7 @@ class Part(StrictModel):
 
 class Exercise(StrictModel):
     schema_version: Literal["structured-v1"]
+    grading_engine: Literal["deterministic_v1"] | None = None
     revision_id: str
     legacy_question_id: str
     review_status: Literal["source_checked_expert_review_pending"]
@@ -81,6 +93,10 @@ class Exercise(StrictModel):
             raise ValueError("Duplicate/missing part or criterion IDs")
         if sum(p.kind == "short_explanation" for p in self.parts) > 1:
             raise ValueError("Only one optional explanation is supported")
+        if self.grading_engine and (len(self.parts)!=1 or self.parts[0].max_score!=1
+           or self.parts[0].kind not in {"single_choice","cloze_choice","ordering"}
+           or (self.parts[0].kind=="single_choice" and len(self.parts[0].options)!=4)):
+            raise ValueError("Invalid one-point exercise")
         return self
 
 
@@ -96,6 +112,7 @@ def learner_view(exercise):
         "revision_id": exercise.revision_id,
         "max_score": sum(p.max_score for p in exercise.parts),
         "scoring_policy": exercise.scoring_policy,
+        "answer_required": exercise.grading_engine is not None,
         "parts": [
             {
                 "id": p.id,
@@ -141,6 +158,17 @@ def grade(exercise, answers):
             )
             continue
         labels = {o.id: o.label for o in p.options}
+        if p.kind=="ordering":
+            if not isinstance(value,list) or len(value)!=len(labels) or not all(isinstance(v,str) for v in value) or set(value)!=set(labels):
+                raise HTTPException(422, "Send every ordering card ID exactly once")
+            correct=value in p.accepted_orders
+            parts.append(dict(id=p.id,label=p.label,kind=p.kind,criterion_id=p.criterion_id,
+                status="correct" if correct else "incorrect",answer=value,answer_label=" → ".join(labels[v] for v in value),
+                score=int(correct),max_score=p.max_score,correct_answer=" / ".join(" → ".join(labels[v] for v in order) for order in p.accepted_orders),
+                correct_orders=p.accepted_orders,explanation=p.explanation,evidence_ids=p.evidence_ids))
+            continue
+        if exercise.grading_engine and value is None:
+            raise HTTPException(422, "Select one valid option")
         if value is not None and (not isinstance(value, str) or value not in labels):
             raise HTTPException(422, "Unknown option/grid ID for " + p.id)
         status = (
@@ -179,6 +207,7 @@ def grade(exercise, answers):
     return {
         "revision_id": exercise.revision_id,
         "schema_version": exercise.schema_version,
+        **({"grading_engine":exercise.grading_engine} if exercise.grading_engine else {}),
         "total_score": sum(p["score"] for p in parts),
         "max_score": sum(p["max_score"] for p in parts),
         "parts": parts,

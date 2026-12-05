@@ -8,5 +8,6 @@ test("client handles detail string, validation list and business code safely", (
 });
 test("return path accepts internal routes and rejects unsafe targets/loops", () => {
   expect(safeReturnPath("/learn?attempt=abc")).toBe("/learn?attempt=abc");
-  for (const path of ["https://outside.invalid", "//outside.invalid", "/\\outside.invalid", "/login", "/register", "/%5coutside.invalid"]) expect(safeReturnPath(path)).toBe("/learn");
+  expect(safeReturnPath("/courses?code=B21CN1")).toBe("/courses?code=B21CN1");
+  for (const path of ["https://outside.invalid", "//outside.invalid", "/\\outside.invalid", "/login", "/register", "/%5coutside.invalid"]) expect(safeReturnPath(path)).toBe("/courses");
 });

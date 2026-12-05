@@ -9,11 +9,12 @@ from sqlalchemy import func, or_, select
 from app.core.config import get_settings
 from app.core.database import SessionFactory
 from app.modules.auth.dependencies import bearer, get_current_user
+from app.modules.courses.mapping import ACTIVE, course_candidates, decision_codes, decisions
 from app.modules.practice.assets import authored_metadata, image_response, learner_view
 from app.modules.practice.contracts import ServiceError
 from app.modules.practice.models import PracticeAttempt
 from app.modules.practice.providers import get_provider
-from app.modules.practice.service import owned, process, submit, view
+from app.modules.practice.service import can_retry, feedback_mode, owned, process, submit, view
 from app.modules.practice.structured import definition
 from app.modules.practice.structured import learner_view as structured_view
 from app.modules.questions.models import (
@@ -44,13 +45,13 @@ class Submission(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question_id: str = Field(min_length=1, max_length=255)
     student_answer: str | None = Field(default=None, min_length=1, max_length=16000)
-    structured_answers: dict[str, str | None] | None = Field(default=None, max_length=8)
+    structured_answers: dict[str, str | list[str] | None] | None = Field(default=None, max_length=8)
     revision_id: str | None = Field(default=None, min_length=1, max_length=255)
 
 
-def provider():
+def provider(settings=None):
     try:
-        return get_provider(get_settings())
+        return get_provider(settings or get_settings())
     except ServiceError as exc:
         raise HTTPException(exc.status, exc.code) from None
 
@@ -62,14 +63,18 @@ async def config(user: CurrentUser):
     except HTTPException:
         # Structured exercises remain available without any Medical/Teaching configuration.
         mode = "unavailable"
-    result = {"execution_mode": mode}
     settings = get_settings()
+    result = {"execution_mode": mode, "feedback_mode": settings.practice_feedback_mode}
     if mode == "http":
         result["request_timeout_ms"] = settings.practice_request_timeout_ms()
     return result
 
 
-async def all_questions():
+def attempt_view(row):
+    return view(row, get_settings().practice_feedback_mode)
+
+
+async def all_questions(*, include_courses=False):
     async with SessionFactory() as session:
         # Imported questions with directly mapped evidence, no topic required.
         eligible = (
@@ -78,7 +83,7 @@ async def all_questions():
             .exists()
         )
         query = (
-            select(Question)
+            select(Question, Rubric)
             .join(Rubric)
             .where(
                 Question.external_id.is_not(None),
@@ -98,15 +103,31 @@ async def all_questions():
             )
             .order_by(Question.external_id)
         )
-        rows = await session.scalars(query)
+        rows = await session.execute(query)
+        mapping = await decisions(session) if include_courses else {}
         result = []
-        for q in rows:
+        for q, rubric in rows:
+            metadata = q.import_metadata or {}
+            if metadata.get("origin") == "admin_ui" and not metadata.get("approved_package"):
+                continue
             item = {"question_id": q.external_id, "question": q.content}
-            if topic_name := (q.import_metadata or {}).get("authoring", {}).get("topic"):
+            if include_courses:
+                item["book_question"] = metadata.get("source_type") == "book_question_completed"
+                decision = mapping.get(q.external_id)
+                item["course_codes"] = decision_codes(decision) if decision else [
+                    code for code in ((metadata.get("dataset_fields") or {}).get("course_ids") or course_candidates(metadata, rubric.import_metadata or {})) if code in ACTIVE
+                ]
+            if topic_name := ((mapping.get(q.external_id) or {}).get("topic") or metadata.get("authoring", {}).get("topic")):
                 item["topic"] = topic_name
+            elif (
+                include_courses
+                and (metadata.get("dataset_fields") or {}).get("topic_id") == "B21CN1_T01"
+            ):
+                item["topic"] = "Vết thương phần mềm và gãy xương hở"
             exercise = definition(q.import_metadata)
             if exercise:
                 item["structured_exercise"] = structured_view(exercise)
+            item["question_format"] = (metadata.get("dataset_fields") or {}).get("question_format", "single_choice" if exercise else "short_answer")
             authored = authored_metadata(q.import_metadata)
             if authored:
                 item["clinical_exercise"] = learner_view(
@@ -159,31 +180,46 @@ async def catalog(
     user: CurrentUser,
     topic: Annotated[str, Query(max_length=200)] = "",
     q: Annotated[str, Query(max_length=200)] = "",
+    course: Annotated[str | None, Query(max_length=32)] = None,
+    practiced: Literal["all", "yes", "no"] = "all",
+    format: Literal["all", "short_answer", "cloze_choice", "single_choice", "ordering"] = "all",
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
     from collections import Counter
 
-    items = await all_questions()
+    items = await all_questions(include_courses=True)
+    if course is not None and course not in ACTIVE:
+        raise HTTPException(404, "Course not found")
+    items = [item for item in items if course in item["course_codes"]] if course else [
+        item for item in items if item["course_codes"]
+    ]
+    formats=Counter(x["question_format"] for x in items)
+    if format!="all":
+        items=[item for item in items if item["question_format"]==format]
     counts = Counter(x.get("topic", "Ca bệnh và câu hỏi đã có") for x in items)
     matches = filtered(items, topic, q)
-    page = matches[offset : offset + limit]
     # Student-owned progress metadata only; never return rubric/answer from here.
-    ids = [x["question_id"] for x in page]
+    page = matches[offset : offset + limit]
+    ids = [x["question_id"] for x in (page if practiced == "all" else matches)]
+    question_key = PracticeAttempt.snapshot["payload"]["rubric"]["question_id"].as_string()
     async with SessionFactory() as session:
-        rows = await session.scalars(
-            select(PracticeAttempt)
+        rows = await session.execute(
+            select(question_key.label("question_key"), PracticeAttempt.status, PracticeAttempt.id)
             .where(
                 PracticeAttempt.user_id == user.id,
-                PracticeAttempt.snapshot["payload"]["rubric"]["question_id"].as_string().in_(ids),
+                question_key.in_(ids),
             )
             .order_by(PracticeAttempt.created_at.desc(), PracticeAttempt.id)
         )
         latest = {}
         for row in rows:
-            key = row.snapshot["payload"]["rubric"]["question_id"]
-            if key not in latest:
-                latest[key] = row
+            latest.setdefault(row.question_key, row)
+        if practiced != "all":
+            matches = [
+                x for x in matches if (x["question_id"] in latest) == (practiced == "yes")
+            ]
+            page = matches[offset : offset + limit]
         for item in page:
             if row := latest.get(item["question_id"]):
                 item["attempt_status"] = row.status
@@ -194,14 +230,17 @@ async def catalog(
         available_total=len(items),
         offset=offset,
         limit=limit,
+        formats=dict(formats),
         topics=[dict(name=name, count=count) for name, count in sorted(counts.items())],
     )
 
 
 @router.get("/questions/{question_id}")
 async def question(question_id: str, user: CurrentUser):
-    for item in await all_questions():
+    for item in await all_questions(include_courses=True):
         if item["question_id"] == question_id:
+            if not item["course_codes"]:
+                item.pop("course_codes")
             return item
     raise HTTPException(404, "Question not available")
 
@@ -238,13 +277,18 @@ async def create(
     async with SessionFactory() as session:
         row = await owned(session, user.id, attempt_id)
         if row.execution_mode == "structured":
-            return view(row)
+            return attempt_view(row)
     if created:
         await process(
-            SessionFactory, user.id, attempt_id, provider(), get_settings().practice_stage_deadline
+            SessionFactory,
+            user.id,
+            attempt_id,
+            provider(),
+            get_settings().practice_stage_deadline,
+            current_feedback_mode=get_settings().practice_feedback_mode,
         )
     async with SessionFactory() as session:
-        return view(await owned(session, user.id, attempt_id))
+        return attempt_view(await owned(session, user.id, attempt_id))
 
 
 @router.get("/attempts")
@@ -256,7 +300,7 @@ async def history(user: CurrentUser):
             .order_by(PracticeAttempt.created_at.desc())
             .limit(100)
         )
-        return [view(row) for row in rows]
+        return [attempt_view(row) for row in rows]
 
 
 @router.get("/history")
@@ -300,14 +344,14 @@ async def history_catalog(
             "total": total,
             "overall_total": overall,
             "completed_total": completed,
-            "items": [view(row) for row in rows],
+            "items": [attempt_view(row) for row in rows],
         }
 
 
 @router.get("/attempts/{attempt_id}")
 async def result(attempt_id: uuid.UUID, user: CurrentUser):
     async with SessionFactory() as session:
-        return view(await owned(session, user.id, attempt_id))
+        return attempt_view(await owned(session, user.id, attempt_id))
 
 
 @router.get("/attempts/{attempt_id}/assets/{asset_id}")
@@ -320,17 +364,26 @@ async def attempt_asset(attempt_id: uuid.UUID, asset_id: str, user: CurrentUser)
 
 @router.post("/attempts/{attempt_id}/retry")
 async def retry(attempt_id: uuid.UUID, user: CurrentUser):
+    settings = get_settings()
     async with SessionFactory() as session:
         row = await owned(session, user.id, attempt_id)
-        if row.execution_mode == "structured":
-            return view(row)  # Atomic completed result: no provider and no second grade.
+        if not can_retry(row, settings.practice_feedback_mode):
+            return attempt_view(row)
+        original_mode = feedback_mode(row)
+    # The current switch authorizes Teaching, while the snapshot selects the original path.
+    retry_provider = (
+        provider()
+        if original_mode == settings.practice_feedback_mode
+        else provider(settings.model_copy(update={"practice_feedback_mode": original_mode}))
+    )
     await process(
         SessionFactory,
         user.id,
         attempt_id,
-        provider(),
-        get_settings().practice_stage_deadline,
+        retry_provider,
+        settings.practice_stage_deadline,
         retry=True,
+        current_feedback_mode=settings.practice_feedback_mode,
     )
     async with SessionFactory() as session:
-        return view(await owned(session, user.id, attempt_id))
+        return attempt_view(await owned(session, user.id, attempt_id))

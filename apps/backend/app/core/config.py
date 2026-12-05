@@ -28,13 +28,21 @@ class Settings(BaseSettings):
     neo4j_password: str = Field(default="", repr=False)
     neo4j_database: str = "neo4j"
     knowledge_data_root: Path = Path("data")
+    study_approved_questions_path: Path | None = None
     knowledge_cache_seconds: float = Field(default=20, ge=0, le=300)
+    kg_extract_provider: Literal["off", "openai", "fixture"] = "off"
+    kg_extract_url: str = ""
+    kg_extract_api_key: str = Field(default="", repr=False)
+    kg_extract_model: str = ""
     practice_provider: str = "mock"
+    practice_feedback_mode: Literal["reference", "teaching_model"] = "reference"
     runpod_pod_id: str = ""
     model_service_base_url: str = ""
     model_service_api_key: str = Field(default="", repr=False)
     model_service_connect_timeout_seconds: float = Field(default=10, gt=0, le=60)
     model_service_read_timeout_seconds: float = Field(default=120, gt=0, le=1800)
+    medical_local_base_url: str = ""
+    medical_local_api_key: str = Field(default="", repr=False)
     authoring_provider: Literal["off", "local_http", "service_http", "openai", "runpod"] = "off"
     authoring_service_url: str = "http://host.docker.internal:8103"
     authoring_service_api_key: str = Field(default="", repr=False)
@@ -95,6 +103,12 @@ class Settings(BaseSettings):
         return dict.fromkeys(("connect", "read", "write", "pool"), self.practice_timeout_seconds)
 
     def practice_stage_deadline(self, stage: str) -> float:
+        if self.practice_provider == "auto" and stage == "medical":
+            return (
+                self.practice_local_medical_read_seconds + self.practice_local_connect_seconds
+                + self.model_service_read_timeout_seconds + self.model_service_connect_timeout_seconds
+                + 40
+            )
         if self.practice_provider == "runpod":
             return sum(self.practice_transport_timeouts(stage).values()) + 5
         if self.practice_runtime_profile == "local" and stage == "medical":
@@ -105,15 +119,10 @@ class Settings(BaseSettings):
         return self.practice_timeout_seconds
 
     def practice_request_timeout_ms(self) -> int:
-        # Covers both sequential stages plus auth/DB/response/browser overhead.
-        return int(
-            (
-                self.practice_stage_deadline("medical")
-                + self.practice_stage_deadline("teaching")
-                + 10
-            )
-            * 1000
-        )
+        deadline = self.practice_stage_deadline("medical") + 10
+        if self.practice_feedback_mode == "teaching_model":
+            deadline += self.practice_stage_deadline("teaching")
+        return int(deadline * 1000)
 
     @field_validator("cors_origins", mode="before")
     @classmethod

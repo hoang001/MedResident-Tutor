@@ -131,8 +131,13 @@ async def detail(session, question):
         "interaction_type": "structured"
         if (question.import_metadata or {}).get("dataset_fields", {}).get("structured_exercise")
         else "short_answer",
+        "structured_definition": (question.import_metadata or {}).get("dataset_fields", {}).get("structured_exercise"),
+        "parent_question_id": (question.import_metadata or {}).get("parent_question_id"),
         "content": question.content,
         "reference_answer": question.reference_answer or "",
+        "self_study_draft": (question.import_metadata or {}).get("self_study_draft"),
+        "self_study_published": bool((question.import_metadata or {}).get("self_study_release")),
+        "self_study_release_revision": ((question.import_metadata or {}).get("self_study_release") or {}).get("answer_revision"),
         "course": (question.import_metadata or {}).get("authoring", {}).get("course", ""),
         "topic": (question.import_metadata or {}).get("authoring", {}).get("topic", ""),
         "approved_package_hash": (question.import_metadata or {})
@@ -141,7 +146,8 @@ async def detail(session, question):
         "previous_revision": (question.import_metadata or {}).get("previous_revision"),
         "authoring_proposal": (question.import_metadata or {}).get("authoring", {}).get("proposal"),
         "version": question.bank_version,
-        "is_available": question.is_available,
+        "is_available": question.is_available or (bool((question.import_metadata or {}).get("self_study_release"))
+                         if (question.import_metadata or {}).get("delivery_study_revision") else False),
         "topic_id": str(question.topic_id) if question.topic_id else None,
         "rubric_id": r.external_id if r else None,
         "rubric_name": r.name if r else "",
@@ -179,13 +185,15 @@ async def save(session, admin_id, body, external_id=None):
     mapping = await validate_mapping(session, body)
     if external_id:
         q = await get_question(session, external_id, lock=True)
+        if (q.import_metadata or {}).get("self_study_draft"):
+            raise HTTPException(409, "Use the self-study editor for this draft")
         if (q.import_metadata or {}).get("dataset_fields", {}).get("structured_exercise"):
             raise HTTPException(409, "Structured revisions are immutable; import a new revision")
         if body.version != q.bank_version:
             raise HTTPException(
                 409, "Question was changed by another administrator; reload before editing"
             )
-        if (q.import_metadata or {}).get("approved_package") or q.is_available:
+        if (q.import_metadata or {}).get("approved_package") or q.is_available or (q.import_metadata or {}).get("self_study_release") and (q.import_metadata or {}).get("delivery_study_revision"):
             # Published entities and linked rubric remain immutable. Draft a new entity.
             from app.modules.questions.schemas import QuestionEdit
 
@@ -193,6 +201,8 @@ async def save(session, admin_id, body, external_id=None):
             draft["version"] = None
             for item in draft["criteria"]:
                 item["criterion_id"] = None
+            if (q.import_metadata or {}).get("delivery_study_revision"):
+                raise HTTPException(409,"Unpublish this self-study revision before editing")
             result = await save(session, admin_id, QuestionEdit.model_validate(draft))
             created = await get_question(session, result["question_id"])
             created.import_metadata = {

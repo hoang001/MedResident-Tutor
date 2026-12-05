@@ -114,12 +114,25 @@ def main():
     parser.add_argument("--smoke-test", action="store_true", help="3 optimizer steps at 4096 tokens")
     parser.add_argument("--learning-rate", type=float, default=2e-4, help="Learning rate (default: 2e-4)")
     parser.add_argument("--epochs", type=float, default=3, help="Training epochs (default: 3)")
+    parser.add_argument("--smoke-data-dir", type=Path)
+    parser.add_argument("--local-base", type=Path)
+    parser.add_argument("--smoke-target-logits-only", action="store_true")
+    parser.add_argument("--r2-data-dir", type=Path, help="Frozen R2 SFT files for a full local run")
+    parser.add_argument("--resume-from-checkpoint", type=Path)
     parser.add_argument(
         "--output-dir", type=Path,
         default=Path("model-training/outputs/medical-qwen3-pilot"),
         help="Output directory; relative paths resolve from repository root",
     )
     cli = parser.parse_args()
+    if cli.smoke_data_dir and not (cli.smoke_test and cli.local_base):
+        parser.error("--smoke-data-dir requires --smoke-test and --local-base")
+    if cli.smoke_target_logits_only and not cli.smoke_data_dir:
+        parser.error("--smoke-target-logits-only requires --smoke-data-dir")
+    if cli.r2_data_dir and (cli.smoke_test or cli.smoke_data_dir or not cli.local_base):
+        parser.error("--r2-data-dir requires --local-base and a full run")
+    if cli.resume_from_checkpoint and not cli.r2_data_dir:
+        parser.error("--resume-from-checkpoint requires --r2-data-dir")
     if not math.isfinite(cli.learning_rate) or cli.learning_rate <= 0:
         parser.error("--learning-rate must be finite and positive")
     if not math.isfinite(cli.epochs) or cli.epochs <= 0:
@@ -144,13 +157,39 @@ def main():
         TrainingArguments,
         set_seed,
     )
+    if cli.r2_data_dir:
+        from datetime import datetime, timezone
+        from importlib.metadata import version
+        import platform
+
+        cli.output_dir.mkdir(parents=True, exist_ok=True)
+        manifest_name = "runtime-resume.json" if cli.resume_from_checkpoint else "runtime.json"
+        (cli.output_dir / manifest_name).write_text(json.dumps({
+            "started_utc": datetime.now(timezone.utc).isoformat(),
+            "python": platform.python_version(), "cuda": torch.version.cuda,
+            "packages": {name: version(name) for name in ("torch", "transformers", "peft",
+                                                         "bitsandbytes", "accelerate")},
+            "cli": vars(cli),
+        }, default=str, indent=2), encoding="utf-8")
 
     class FiniteLossTrainer(Trainer):
         def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
-            result = super().compute_loss(
-                model, inputs, return_outputs=return_outputs,
-                num_items_in_batch=num_items_in_batch,
-            )
+            if cli.smoke_target_logits_only or cli.r2_data_dir:
+                labels = inputs["labels"]
+                if labels.shape[0] != 1:
+                    raise ValueError("Target-only logits require batch size one.")
+                positions = (labels[0, 1:] != -100).nonzero(as_tuple=True)[0]
+                forwarded = {k: v for k, v in inputs.items() if k != "labels"}
+                outputs = model(**forwarded, logits_to_keep=positions)
+                loss = torch.nn.functional.cross_entropy(
+                    outputs.logits[0].float(), labels[0, positions + 1]
+                )
+                result = (loss, outputs) if return_outputs else loss
+            else:
+                result = super().compute_loss(
+                    model, inputs, return_outputs=return_outputs,
+                    num_items_in_batch=num_items_in_batch,
+                )
             loss = result[0] if return_outputs else result
             if not torch.isfinite(loss.detach()).all().item():
                 raise FloatingPointError("Training/validation loss không finite.")
@@ -171,7 +210,7 @@ def main():
                     raise FloatingPointError(f"{key} không finite: {logs[key]}")
 
     root = find_repo_root()
-    data_dir = root / "model-training" / "prepared-data" / "medical"
+    data_dir = cli.r2_data_dir or cli.smoke_data_dir or root / "model-training" / "prepared-data" / "medical"
     output_dir = cli.output_dir if cli.output_dir.is_absolute() else root / cli.output_dir
     if cli.smoke_test:
         output_dir = output_dir / "smoke-test"
@@ -182,7 +221,9 @@ def main():
     # Explicit allowlist: never discover or load other splits.
     train_rows = read_jsonl(data_dir / "medical_train_sft.jsonl")
     validation_rows = read_jsonl(data_dir / "medical_validation_sft.jsonl")
-    if (len(train_rows), len(validation_rows)) != (36, 8):
+    if cli.r2_data_dir and (len(train_rows), len(validation_rows)) != (1000, 250):
+        raise ValueError("R2 requires 1000 train and 250 validation samples.")
+    if not (cli.r2_data_dir or cli.smoke_data_dir) and (len(train_rows), len(validation_rows)) != (36, 8):
         raise ValueError("Pilot đã chốt cần 36 train / 8 validation samples.")
     if {r["question_id"] for r in train_rows} & {r["question_id"] for r in validation_rows}:
         raise ValueError("Question leakage giữa train và validation.")
@@ -191,19 +232,21 @@ def main():
     print(f"GPU: {torch.cuda.get_device_name(0)} | Smoke test: {cli.smoke_test}")
     set_seed(42)
 
-    tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
+    base = str(cli.local_base) if cli.local_base else MODEL_ID
+    tokenizer = AutoTokenizer.from_pretrained(base)
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "right"
     train_data = [encode_sample(row, tokenizer) for row in train_rows]
     validation_data = [encode_sample(row, tokenizer) for row in validation_rows]
-    print("Assistant-only masking: PASS (all 44 samples; prompt/header labels = -100)")
-    if cli.smoke_test:
+    lengths = [len(row["input_ids"]) for row in train_data + validation_data]
+    print(f"Assistant-only masking: PASS; token range {min(lengths)}–{max(lengths)}")
+    if cli.smoke_test and not cli.smoke_data_dir:
         train_data = [make_smoke_context(item) for item in train_data]
         print("Smoke stress: 4096 active tokens/input; synthetic masked prefix, unchanged target.")
 
     model = AutoModelForCausalLM.from_pretrained(
-        MODEL_ID,
+        base,
         quantization_config=BitsAndBytesConfig(
             load_in_4bit=True,
             bnb_4bit_quant_type="nf4",
@@ -237,7 +280,7 @@ def main():
         max_steps=SMOKE_STEPS if cli.smoke_test else -1,
         per_device_train_batch_size=1,
         per_device_eval_batch_size=1,
-        gradient_accumulation_steps=8,
+        gradient_accumulation_steps=1 if cli.smoke_data_dir else 8,
         gradient_checkpointing=True,
         gradient_checkpointing_kwargs={"use_reentrant": False},
         fp16=True,
@@ -245,7 +288,11 @@ def main():
         learning_rate=cli.learning_rate,
         optim="paged_adamw_8bit",
         eval_strategy="epoch",
-        save_strategy="no",
+        save_strategy="epoch" if cli.r2_data_dir else "no",
+        load_best_model_at_end=bool(cli.r2_data_dir),
+        metric_for_best_model="eval_loss" if cli.r2_data_dir else None,
+        greater_is_better=False if cli.r2_data_dir else None,
+        warmup_ratio=0.05 if cli.r2_data_dir else 0.0,
         logging_strategy="steps",
         logging_steps=1,
         logging_nan_inf_filter=False,
@@ -264,11 +311,16 @@ def main():
         processing_class=tokenizer, callbacks=[monitor],
     )
     monitor.trainer = trainer
+    if cli.r2_data_dir:
+        # cross_entropy returns a per-example mean. Trainer scales it by accumulation.
+        trainer.model_accepts_loss_kwargs = False
     # Trainer must not activate DataParallel when Kaggle exposes two GPUs.
     if trainer.args.n_gpu != 1:
         raise RuntimeError("Chỉ bật một GPU: đặt CUDA_VISIBLE_DEVICES=0 trước khi chạy.")
     torch.cuda.reset_peak_memory_stats()
-    result = trainer.train()
+    result = trainer.train(
+        resume_from_checkpoint=str(cli.resume_from_checkpoint) if cli.resume_from_checkpoint else None
+    )
     validation_metrics = trainer.evaluate()
     if not math.isfinite(result.training_loss) or not math.isfinite(validation_metrics["eval_loss"]):
         raise FloatingPointError("Final loss không finite.")
@@ -286,6 +338,28 @@ def main():
     for filename in ("adapter_config.json", "adapter_model.safetensors"):
         if not (adapter_dir / filename).is_file() or (adapter_dir / filename).stat().st_size == 0:
             raise RuntimeError(f"Không lưu được {filename}")
+    if cli.smoke_data_dir or cli.r2_data_dir:
+        from peft.utils import get_peft_model_state_dict
+
+        expected = get_peft_model_state_dict(model)
+        model.load_adapter(adapter_dir, adapter_name="reload_check", is_trainable=False)
+        reloaded = get_peft_model_state_dict(model, adapter_name="reload_check")
+        if expected.keys() != reloaded.keys() or not all(
+            torch.equal(expected[k], reloaded[k]) for k in expected
+        ):
+            raise RuntimeError("Saved smoke adapter differs after reload.")
+        AutoTokenizer.from_pretrained(adapter_dir, local_files_only=True)
+        model.set_adapter("reload_check")
+        model.eval()
+        sample = validation_data[0]
+        boundary = next(i for i, label in enumerate(sample["labels"]) if label != -100)
+        prompt = torch.tensor([sample["input_ids"][:boundary]], device=model.device)
+        with torch.inference_mode():
+            generated = model.generate(input_ids=prompt, attention_mask=torch.ones_like(prompt),
+                                       max_new_tokens=8, do_sample=False, use_cache=True,
+                                       pad_token_id=tokenizer.pad_token_id)
+        if generated.shape[-1] <= boundary:
+            raise RuntimeError("Reloaded adapter did not generate tokens.")
     metrics = {
         "model_id": MODEL_ID, "smoke_test": cli.smoke_test,
         "train_samples": len(train_rows), "validation_samples": len(validation_rows),
@@ -293,9 +367,20 @@ def main():
         "trainable_parameters": sum(p.numel() for p in trainable.values()),
         "successful_optimizer_steps": monitor.successful_steps,
         "peak_vram_gb": torch.cuda.max_memory_allocated() / 1024**3,
+        "peak_reserved_vram_gb": torch.cuda.max_memory_reserved() / 1024**3,
+        "input_tokens_min": min(lengths), "input_tokens_max": max(lengths),
+        "base_path": base,
+        "target_logits_only": bool(cli.smoke_target_logits_only or cli.r2_data_dir),
+        "optimizer_global_step": trainer.state.global_step,
+        "best_model_checkpoint": trainer.state.best_model_checkpoint,
+        "best_eval_loss": trainer.state.best_metric,
         "adapter_dir": str(adapter_dir),
         **result.metrics, **validation_metrics,
     }
+    if (cli.smoke_data_dir or cli.r2_data_dir) and os.name == "posix":
+        import resource
+
+        metrics["peak_process_rss_kib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     trainer.save_state()
     trainer.save_metrics("run", metrics)
     print(json.dumps(metrics, ensure_ascii=False, indent=2))

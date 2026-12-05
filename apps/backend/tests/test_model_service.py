@@ -211,7 +211,10 @@ def test_provider_explicit_gates_and_stage_deadlines():
     assert isinstance(get_provider(settings), RunPodProvider)
     assert get_provider(settings).mode == "http"
     assert settings.practice_stage_deadline("medical") == 150
-    assert settings.practice_request_timeout_ms() == 310000
+    assert settings.practice_request_timeout_ms() == 160000
+    assert settings.model_copy(
+        update={"practice_feedback_mode": "teaching_model"}
+    ).practice_request_timeout_ms() == 310000
     with pytest.raises(ServiceError, match="MODEL_CALLS_DISABLED"):
         get_provider(settings.model_copy(update={"model_calls_enabled": False}))
     with pytest.raises(ModelServiceError, match="MODEL_SERVICE_NOT_CONFIGURED"):

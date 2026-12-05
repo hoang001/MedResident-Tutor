@@ -184,8 +184,13 @@ class PracticeBookRetriever:
             if not source_ids or self.index.corpus[i]["source_id"] in source_ids
         ]
         supports = {}
+        web = []
         if self.strategy in {"hybrid", "kg_lookup"}:
-            kg = await self.graph.lookup(concept_ids)
+            from .graph import Neo4jEvidenceRepository
+            web_sources = [s for s in source_ids if s.startswith("SRC_KG_")]
+            live_web = web_sources and isinstance(self.graph, Neo4jEvidenceRepository)
+            kg = (await self.graph.lookup(concept_ids, question=question) if live_web
+                  else await self.graph.lookup(concept_ids))
             trace.update(
                 kg_data_source=kg.source,
                 neo4j_queries=kg.requests,
@@ -200,11 +205,16 @@ class PracticeBookRetriever:
                 ],
             )
             try:
-                supports, unresolved = self.index.resolve(kg.references())
+                references = kg.references()
+                if live_web:
+                    web = await resolve_web_sources(references, web_sources)
+                supports, unresolved = self.index.resolve(
+                    [r for r in references if not r.get("source_id", "").startswith("SRC_KG_")]
+                )
             except (ValueError, TypeError, KeyError):
                 supports, unresolved = {}, [{"reason": "kg_provenance_unreadable"}]
             trace["unresolved_references"] = unresolved
-            trace["kg_candidate_count"] = len(supports)
+            trace["kg_candidate_count"] = len(supports) + len(web)
             trace["kg_candidates"] = [
                 {"source_unit_id": self.index.corpus[i]["source_unit_id"], "supports": refs}
                 for i, refs in sorted(supports.items())
@@ -241,7 +251,18 @@ class PracticeBookRetriever:
         used = 0
         selected_kg = False
         selected_rows = []
+        for entry, origin in web:
+            if used+len(entry["content"]) > self.context_chars or len(evidence) >= self.top_k:
+                continue
+            evidence.append(entry)
+            provenance.append(origin)
+            used += len(entry["content"])
+            selected_kg = True
+            selected_rows.append({**evidence_identities([entry])[0], "rank":len(evidence),
+                                  "semantic_score":None, "combined_score":None, "kg_supported":True})
         for i in ranked:
+            if len(evidence)>=self.top_k:
+                break
             c = self.index.corpus[i]
             if used + len(c["content"]) > self.context_chars:
                 continue  # Never cut a source quote to meet the prompt budget.
@@ -293,7 +314,7 @@ class PracticeBookRetriever:
             if len(evidence) == self.top_k:
                 break
         trace.update(
-            candidate_count=len(ranked),
+            candidate_count=len(ranked)+len(web),
             selected_evidence=evidence_identities(evidence),
             ranking=selected_rows,
             kg_contributed=selected_kg,
@@ -310,7 +331,44 @@ class PracticeBookRetriever:
             trace["fallback_reason"] = "no_relevant_source_candidates"
         if selected_kg:
             trace["data_source"] = trace["kg_data_source"] + "+source_corpus_snapshot"
+            if web:
+                trace["data_source"] += "+postgresql_kg_source_units"
         if getattr(self.graph, "snapshot_sha256", None):
             trace["kg_snapshot_sha256"] = self.graph.snapshot_sha256
         trace["retrieval_seconds"] = time.perf_counter() - tick
         return EvidenceBundle(evidence, provenance, trace)
+
+
+async def resolve_web_sources(refs, scope):
+    from sqlalchemy import select
+    from app.core.database import SessionFactory
+    from app.modules.documents.models import Document
+    from app.modules.documents.source_units import SourceUnit
+
+    relevant = [r for r in refs if r.get("source_id") in scope and r.get("locator_id")][:40]
+    if not relevant:
+        return []
+    async with SessionFactory() as db:
+        rows = (await db.execute(select(SourceUnit, Document).join(Document).where(
+            SourceUnit.external_id.in_([r["locator_id"] for r in relevant])
+        ))).all()
+    by_id = {unit.external_id:(unit,doc) for unit,doc in rows}
+    output, seen = [], set()
+    for ref in relevant:
+        pair = by_id.get(ref["locator_id"])
+        if not pair or ref["locator_id"] in seen:
+            continue
+        unit, doc = pair
+        if (doc.external_id != ref["source_id"] or not ref.get("excerpt")
+                or ref["excerpt"] not in unit.content or unit.pdf_page_start not in ref.get("pdf_pages", [])):
+            continue
+        seen.add(unit.external_id)
+        output.append((
+            dict(source_unit_id=unit.external_id, source_id=doc.external_id, title=doc.name,
+                 page_start=unit.pdf_page_start, page_end=unit.pdf_page_end, content=unit.content),
+            dict(source_unit_id=unit.external_id, source_id=doc.external_id, sha256=doc.source_sha256,
+                 pdf_page_start=unit.pdf_page_start, pdf_page_end=unit.pdf_page_end,
+                 content_sha256=content_hash(unit.content), origin="admin_approved_kg", kg_support=[ref],
+                 expert_verified=False),
+        ))
+    return output

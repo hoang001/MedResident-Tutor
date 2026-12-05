@@ -125,7 +125,7 @@ test("UI audit and complete learner/admin workflow",async({page,browser})=>{
   await expect(page.getByLabel("Câu trả lời",{exact:true})).toHaveValue(answer);
   await page.getByRole("button",{name:"Gửi câu trả lời",exact:true}).click();
   await expect(page.getByRole("button",{name:"Thử lại phản hồi",exact:true})).toBeVisible();
-  await expect(page.getByRole("heading",{name:"Đánh giá nội dung",exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Điểm theo tiêu chí",exact:true})).toBeVisible();
   await expect(page.getByTestId("practice-result")).toContainText(/mô phỏng/i);
   const attemptId=new URL(page.url()).searchParams.get("attempt")!;
   const partial=(await api(page,"/practice/attempts/"+attemptId)).data;
@@ -134,7 +134,7 @@ test("UI audit and complete learner/admin workflow",async({page,browser})=>{
   await page.setViewportSize({width:390,height:1000});
   await shot(page,"student-partial-result-390");
   await page.getByRole("button",{name:"Thử lại phản hồi",exact:true}).click();
-  await expect(page.getByRole("heading",{name:"Phản hồi hướng dẫn",exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Phản hồi Teaching mô phỏng",exact:true})).toBeVisible();
   const completed=(await api(page,"/practice/attempts/"+attemptId)).data;
   expect(completed.status).toBe("completed");
   expect(completed.medical_evaluation).toEqual(partial.medical_evaluation);
@@ -151,7 +151,7 @@ test("UI audit and complete learner/admin workflow",async({page,browser})=>{
   const historyCount=(await api(page,"/practice/history")).data.overall_total;
   await page.getByRole("link",{name:"Mở trong lịch sử",exact:true}).click();
   await page.reload();
-  await expect(page.getByRole("heading",{name:"Phản hồi hướng dẫn",exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Phản hồi Teaching mô phỏng",exact:true})).toBeVisible();
   expect((await api(page,"/practice/attempts/"+attemptId)).data).toEqual(completed);
   expect((await api(page,"/practice/history")).data.overall_total).toBe(historyCount);
   await page.goto(base+"/history");await shot(page,"student-history-1440");

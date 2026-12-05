@@ -32,6 +32,7 @@ async def test_runpod_http_persistence_retry_and_context(bank_fixture, monkeypat
         _env_file=None,
         model_calls_enabled=True,
         practice_provider="runpod",
+        practice_feedback_mode="teaching_model",
         model_service_base_url="https://synthetic.example.invalid/",
         model_service_api_key="synthetic-test-key-only",
     )
@@ -62,6 +63,7 @@ async def test_runpod_http_persistence_retry_and_context(bank_fixture, monkeypat
     provider = RunPodProvider(settings)
     provider.client = ModelServiceClient(settings, transport=httpx.MockTransport(respond))
     monkeypatch.setattr(routes, "get_provider", lambda *_: provider)
+    monkeypatch.setattr(routes, "get_settings", lambda: settings)
     body = {"question_id": qid, "student_answer": "Synthetic learner response"}
     path = "/api/v1/practice/attempts"
 
@@ -96,6 +98,16 @@ async def test_runpod_http_persistence_retry_and_context(bank_fixture, monkeypat
         "upstream_code": "MODEL_LOADING",
     }
     frozen_teaching = captured[-1][1]
+    calls_before_disabled_retry = len(captured)
+    monkeypatch.setattr(
+        routes, "get_settings",
+        lambda: settings.model_copy(update={"practice_feedback_mode": "reference"}),
+    )
+    blocked = (await client.post(path + "/" + second["id"] + "/retry")).json()
+    assert blocked == {**second, "can_retry": False}
+    assert captured[-1][1] == frozen_teaching
+    assert len(captured) == calls_before_disabled_retry
+    monkeypatch.setattr(routes, "get_settings", lambda: settings)
     assert "correct_points_count" in frozen_teaching["learner_context"]["recent_attempts_summary"]
     assert (
         frozen_teaching["learner_context"]["recent_attempts_summary"].count('"correct_points_count"')
@@ -134,6 +146,11 @@ async def test_runpod_http_persistence_retry_and_context(bank_fixture, monkeypat
         "teaching",
     ]
 
+    monkeypatch.setattr(
+        routes, "get_settings",
+        lambda: settings.model_copy(update={"practice_feedback_mode": "reference"}),
+    )
+    assert (await client.get(path + "/" + retry["id"])).json() == retry
     state["user"] = admin
     assert (await client.get(path + "/" + retry["id"])).status_code == 404
     assert (await client.post(path + "/" + retry["id"] + "/retry")).status_code == 404

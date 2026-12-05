@@ -5,8 +5,8 @@ import {ReactNode,useEffect,useRef,useState} from "react";
 import {apiRequest,clearToken,getToken,loginRedirect,logout} from "@/lib/api";
 import {Icon,IconName} from "@/components/Icon";
 type Account={full_name:string;email:string;role:string};
-const studentLinks:[string,string,IconName][]=[["Tổng quan","/dashboard","home"],["Thư viện học tập","/knowledge","book"],["Bài tập","/learn","practice"],["Lịch sử & kết quả","/history","history"],["Tiến độ học tập","/progress","chart"]];
-const adminLinks:[string,string,IconName][]=[["Ngân hàng câu hỏi","/admin/questions","practice"],["Tài liệu & nguồn","/admin/documents","files"]];
+const studentLinks:[string,string,IconName][]=[["Học phần","/courses","book"],["Tổng quan","/dashboard","home"],["Thư viện học tập","/knowledge","book"],["Bài tập","/learn","practice"],["Lịch sử & kết quả","/history","history"],["Tiến độ học tập","/progress","chart"]];
+const adminLinks:[string,string,IconName][]=[["Ngân hàng câu hỏi","/admin/questions","practice"],["Tài liệu & nguồn","/admin/documents","files"],["Đồ thị tri thức","/admin/kg","files"]];
 export function AppShell({children}:{children:ReactNode}) {
   const pathname=usePathname();const [user,setUser]=useState<Account|null>(null);
   const menu=useRef<HTMLDialogElement>(null);const account=useRef<HTMLDetailsElement>(null);

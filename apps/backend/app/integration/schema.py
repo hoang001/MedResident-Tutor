@@ -14,7 +14,10 @@ PRACTICE = "20261022_0003"
 QUESTION_BANK = "20261022_0004"
 GOOGLE_IDENTITY = "20261027_0005"
 STUDY = "20261104_0006"
-HEAD = "20261110_0007"
+STRUCTURED = "20261110_0007"
+COURSES = "20261120_0008"
+KG_ADMIN = "20261122_0009"
+HEAD = "20261127_0010"
 
 
 def frozen_baseline() -> sa.MetaData:
@@ -75,7 +78,9 @@ def assert_current_schema(connection, *, require_head: bool = False) -> None:
         expected = sa.MetaData()
     elif revision == BASELINE:
         expected = frozen_baseline()
-    elif revision in (INTEGRATION, PRACTICE, QUESTION_BANK, GOOGLE_IDENTITY, STUDY, HEAD):
+    elif revision in (
+        INTEGRATION, PRACTICE, QUESTION_BANK, GOOGLE_IDENTITY, STUDY, STRUCTURED, COURSES, KG_ADMIN, HEAD
+    ):
         import app.models  # noqa: F401
         from app.core.database import Base
 
@@ -84,6 +89,15 @@ def assert_current_schema(connection, *, require_head: bool = False) -> None:
         else:
             expected = sa.MetaData()
             for table in Base.metadata.sorted_tables:
+                if table.name == "course_question_overrides" or (
+                    table.name == "kg_admin_records" and revision != KG_ADMIN
+                ) or (
+                    table.name == "practice_courses" and revision not in (COURSES, KG_ADMIN)
+                ):
+                    continue
+                if revision in (STRUCTURED, COURSES, KG_ADMIN):
+                    table.to_metadata(expected)
+                    continue
                 if revision != STUDY and table.name in (
                     "study_records",
                     "study_sessions",
@@ -92,6 +106,9 @@ def assert_current_schema(connection, *, require_head: bool = False) -> None:
                     continue
                 if revision != INTEGRATION or table.name != "practice_attempts":
                     table.to_metadata(expected)
+            if revision in (STRUCTURED, COURSES, KG_ADMIN):
+                assert_schema(connection, expected)
+                return
             if "practice_attempts" in expected.tables:
                 expected.tables["practice_attempts"]._columns.remove(
                     expected.tables["practice_attempts"].c.structured_result
